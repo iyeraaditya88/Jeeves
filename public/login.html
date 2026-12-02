@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jeeves · Sign in</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --muted:#8a92a6; --accent:#7aa2ff; --danger:#ff6b6b; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .card { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  p { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+  label { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 14px 0 6px; }
+  input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; font: inherit; }
+  input:focus { outline: none; border-color: var(--accent); }
+  button { width: 100%; margin-top: 22px; background: var(--accent); color: #0b0f1a; border: 0; border-radius: 9px; padding: 11px; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  .err { color: var(--danger); font-size: 13px; margin-top: 12px; min-height: 18px; }
+</style>
+</head>
+<body>
+<form class="card" id="f">
+  <h1>🎩 Jeeves</h1>
+  <p>A private AI assistant. Sign in to chat.</p>
+  <label for="u">Username</label>
+  <input id="u" autocomplete="username" autocapitalize="none" autofocus required>
+  <label for="pw">Password</label>
+  <input id="pw" type="password" autocomplete="current-password" required>
+  <button id="b" type="submit">Sign in</button>
+  <div class="err" id="e"></div>
+</form>
+<script>
+const f = document.getElementById('f'), b = document.getElementById('b'), e = document.getElementById('e');
+fetch('/api/me').then(r => { if (r.ok) location.href = '/'; }).catch(() => {});
+f.addEventListener('submit', async ev => {
+  ev.preventDefault(); b.disabled = true; b.textContent = 'Signing in…'; e.textContent = '';
+  try {
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: document.getElementById('u').value, password: document.getElementById('pw').value }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) { location.href = '/'; return; }
+    e.textContent = j.error || 'Sign-in failed';
+  } catch { e.textContent = 'Network error, try again'; }
+  b.disabled = false; b.textContent = 'Sign in';
+});
+</script>
+</body>
+</html>
