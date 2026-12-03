@@ -1,0 +1,802 @@
+/* ================= Jeeves chat client ================= */
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
+const MAX_IMG = 1024, MAX_FRAME = 768, THUMB = 200;
+const ICON = {
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 012-2h9"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  redo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 11-2.3-5.6M20 4v5h-5"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>',
+  send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>',
+};
+
+/* ---------------- state ---------------- */
+const S = {
+  user: null, isAdmin: false, maxOut: 8192, models: [], chats: [], chatId: null,
+  controller: null, attachments: [], nextAttId: 1, stick: true, inputs: new Map(), lastSent: null,
+};
+const prefs = {
+  _k: k => `jeeves:${k}`,
+  get(k, d) { try { const v = localStorage.getItem(this._k(k)); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(this._k(k), JSON.stringify(v)); } catch {} },
+};
+const P = {
+  model: prefs.get('model', ''), system: prefs.get('system', ''), reasoning: prefs.get('reasoning', ''),
+  temp: prefs.get('temp', 0.7), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
+  showThink: prefs.get('showThink', true), enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
+  theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
+};
+const saveP = k => prefs.set(k, P[k]);
+
+/* ---------------- helpers ---------------- */
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (r.status === 401) { location.href = '/login.html'; throw new Error('Signed out'); }
+  return r;
+}
+function toast(msg, kind = '', ms = 3200) {
+  const t = document.createElement('div');
+  t.className = 'toast ' + kind; t.textContent = msg; t.setAttribute('role', 'status');
+  $('toasts').appendChild(t);
+  setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, ms);
+}
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const hashHue = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
+const firstName = u => { const n = String(u || '').split(/[-_. ]/)[0]; return n ? n[0].toUpperCase() + n.slice(1) : 'there'; };
+const shortModel = m => String(m || '').split('/').pop();
+const domainOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch {} ta.remove();
+  }
+  if (btn) { const old = btn.innerHTML; btn.classList.add('done'); btn.innerHTML = ICON.check + '<span class="lbl">Copied</span>'; setTimeout(() => { btn.classList.remove('done'); btn.innerHTML = old; }, 1500); }
+  else toast('Copied', 'ok', 1500);
+}
+
+/* ---------------- markdown ---------------- */
+function fmt(t) { // t is already HTML-escaped
+  return t
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '<strong>$1</strong>')
+    .replace(/__(?=\S)(.+?)(?<=\S)__/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*(?=\S)(.+?)(?<=\S)\*(?!\w)/g, '$1<em>$2</em>')
+    .replace(/(^|[^_\w])_(?=\S)(.+?)(?<=\S)_(?!\w)/g, '$1<em>$2</em>')
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '<del>$1</del>');
+}
+function inlineText(t) {
+  const links = [];
+  t = t.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, l, u) => { links.push([l, u]); return `\u0001${links.length - 1}\u0001`; });
+  t = esc(t);
+  t = t.replace(/(^|[\s(>])(https?:\/\/[^\s<)"]*[^\s<)".,;:!?'])/g, (_, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener noreferrer">${u.replace(/^https?:\/\/(www\.)?/, '')}</a>`);
+  t = fmt(t);
+  return t.replace(/\u0001(\d+)\u0001/g, (_, i) => { const [l, u] = links[i]; return `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${fmt(esc(l))}</a>`; });
+}
+function inline(s) {
+  return String(s).split(/(`[^`\n]+`)/).map((p, i) => i % 2 ? `<code>${esc(p.slice(1, -1))}</code>` : inlineText(p)).join('');
+}
+function md(src) {
+  const lines = String(src || '').replace(/\r\n/g, '\n').split('\n');
+  const out = []; let i = 0;
+  const listRe = /^(\s*)([-*+•]|\d+[.)])\s+(.*)$/;
+  const isBreak = l => /^(#{1,6}\s|```|~~~|>|\s*([-*+•]|\d+[.)])\s|\|)/.test(l.trim() ? l : '') || /^(-{3,}|\*{3,}|_{3,})$/.test(l.trim());
+  while (i < lines.length) {
+    const line = lines[i], t = line.trim();
+    if (!t) { i++; continue; }
+    let m;
+    if ((m = t.match(/^(```|~~~)\s*([\w+#.-]*)/))) {
+      const fence = m[1], lang = m[2] || ''; const code = []; i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence)) code.push(lines[i++]);
+      i++;
+      out.push(`<div class="code"><div class="bar"><span>${esc(lang || 'code')}</span><button class="act copy-code" type="button" aria-label="Copy code">${ICON.copy}<span class="lbl">Copy</span></button></div><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
+      continue;
+    }
+    if ((m = t.match(/^(#{1,6})\s+(.*?)\s*#*$/))) { const n = Math.min(4, m[1].length); out.push(`<h${n}>${inline(m[2])}</h${n}>`); i++; continue; }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { out.push('<hr>'); i++; continue; }
+    if (t.startsWith('>')) {
+      const q = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) q.push(lines[i++].trim().replace(/^>\s?/, ''));
+      out.push(`<blockquote>${md(q.join('\n'))}</blockquote>`); continue;
+    }
+    if (t.startsWith('|') && /^\|?\s*:?-{2,}/.test((lines[i + 1] || '').trim())) {
+      const rows = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        const r = lines[i].trim();
+        if (!/^\|?[\s:|-]+$/.test(r)) rows.push(r.replace(/^\||\|$/g, '').split('|').map(c => c.trim()));
+        i++;
+      }
+      const [head, ...body] = rows;
+      out.push(`<div class="table-wrap"><table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${head.map((_, j) => `<td>${inline(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    if (listRe.test(line)) {
+      const stack = []; let html = '';
+      while (i < lines.length) {
+        const l = lines[i];
+        if (!l.trim()) { // blank line: list continues only if the next line is a list item or indented
+          const nx = lines[i + 1] || '';
+          if (listRe.test(nx) || (/^\s{2,}\S/.test(nx) && stack.length)) { i++; continue; }
+          break;
+        }
+        const lm = l.match(listRe);
+        if (!lm) {
+          if (/^\s{2,}\S/.test(l) && stack.length) { html += '<br>' + inline(l.trim()); i++; continue; }
+          break;
+        }
+        const ind = lm[1].replace(/\t/g, '    ').length, ordered = /\d/.test(lm[2]), type = ordered ? 'ol' : 'ul';
+        while (stack.length && ind < stack[stack.length - 1].ind) html += `</li></${stack.pop().type}>`;
+        if (!stack.length || ind > stack[stack.length - 1].ind) {
+          const start = ordered && parseInt(lm[2], 10) !== 1 ? ` start="${parseInt(lm[2], 10)}"` : '';
+          html += `<${type}${start}>`; stack.push({ ind, type });
+        } else html += '</li>';
+        let item = lm[3], cls = '';
+        const task = item.match(/^\[( |x|X)\]\s+(.*)$/);
+        if (task) { cls = ' class="task"'; item = (task[1].trim() ? '☑︎ ' : '☐ ') + task[2]; }
+        html += `<li${cls}>` + inline(item); i++;
+      }
+      while (stack.length) html += `</li></${stack.pop().type}>`;
+      out.push(html); continue;
+    }
+    const para = [t]; i++;
+    while (i < lines.length && lines[i].trim() && !isBreak(lines[i])) para.push(lines[i++].trim());
+    out.push(`<p>${para.map(inline).join('<br>')}</p>`);
+  }
+  return out.join('');
+}
+
+/* ---------------- chats (stored per user on this device) ---------------- */
+const chatKey = () => `chats:${(S.user || 'anon').toLowerCase()}`;
+function loadChats() { S.chats = prefs.get(chatKey(), []); }
+let saveTimer = null;
+function saveChats(now = false) {
+  clearTimeout(saveTimer);
+  const doSave = () => {
+    S.chats.sort((a, b) => b.updated - a.updated);
+    S.chats = S.chats.slice(0, 60);
+    try { localStorage.setItem(`jeeves:${chatKey()}`, JSON.stringify(S.chats)); }
+    catch { // over quota: drop thumbnails from older chats, then retry
+      S.chats.slice(5).forEach(c => c.messages.forEach(m => (m.atts || []).forEach(a => { delete a.thumb; })));
+      try { localStorage.setItem(`jeeves:${chatKey()}`, JSON.stringify(S.chats)); } catch { toast('Storage full: delete some old chats.', 'err'); }
+    }
+  };
+  if (now) doSave(); else saveTimer = setTimeout(doSave, 400);
+}
+const curChat = () => S.chats.find(c => c.id === S.chatId) || null;
+function ensureChat() {
+  let c = curChat();
+  if (!c) { c = { id: uid(), title: 'New chat', created: Date.now(), updated: Date.now(), prevId: null, messages: [] }; S.chats.unshift(c); S.chatId = c.id; }
+  return c;
+}
+function renderChatList() {
+  const nav = $('chats');
+  const visible = S.chats.filter(c => c.messages.length);
+  if (!visible.length) { nav.innerHTML = '<div class="empty">Your chats will appear here.</div>'; return; }
+  const day = 864e5, today = new Date(); today.setHours(0, 0, 0, 0);
+  const groups = [['Today', t => t >= +today], ['Yesterday', t => t >= today - day], ['Previous 7 days', t => t >= today - 7 * day], ['Older', () => true]];
+  const used = new Set(); let html = '';
+  for (const [name, test] of groups) {
+    const items = visible.filter(c => !used.has(c.id) && test(c.updated));
+    if (!items.length) continue;
+    items.forEach(c => used.add(c.id));
+    html += `<h6>${name}</h6>` + items.map(c => `<div class="chat-item${c.id === S.chatId ? ' on' : ''}" data-id="${c.id}" role="button" tabindex="0"><span class="t">${esc(c.title)}</span><button class="del" data-del="${c.id}" aria-label="Delete chat" title="Delete">✕</button></div>`).join('');
+  }
+  nav.innerHTML = html;
+}
+function openChat(id) {
+  if (S.controller) stopGen();
+  S.chatId = id; S.inputs.clear();
+  renderThread(); renderChatList(); closeDrawer();
+  $('input').focus({ preventScroll: true });
+}
+function newChat() {
+  if (S.controller) stopGen();
+  const c = curChat();
+  if (c && !c.messages.length) { S.chats = S.chats.filter(x => x !== c); }
+  S.chatId = null; S.inputs.clear();
+  renderThread(); renderChatList(); closeDrawer();
+  $('input').focus({ preventScroll: true });
+}
+function deleteChat(id) {
+  const c = S.chats.find(x => x.id === id); if (!c) return;
+  if (!confirm(`Delete "${c.title}"?`)) return;
+  S.chats = S.chats.filter(x => x.id !== id); saveChats(true);
+  if (S.chatId === id) newChat(); else renderChatList();
+  toast('Chat deleted', 'ok', 1600);
+}
+
+/* ---------------- thread rendering ---------------- */
+function renderThread() {
+  const c = curChat(), thread = $('thread');
+  thread.innerHTML = '';
+  const empty = !c || !c.messages.length;
+  $('welcome').hidden = !empty;
+  $('title').textContent = empty ? 'New chat' : c.title;
+  if (!empty) c.messages.forEach((m, idx) => thread.appendChild(m.role === 'user' ? userEl(m) : botEl(m, idx === c.messages.length - 1)));
+  S.stick = true; if (empty) scroller.scrollTop = 0; else scrollBottom(true); updateToBottom();
+}
+function userEl(m) {
+  const el = document.createElement('div'); el.className = 'msg user'; el.dataset.id = m.id;
+  const atts = m.atts || [];
+  const docs = atts.filter(a => a.kind === 'doc'), media = atts.filter(a => a.kind !== 'doc');
+  el.innerHTML = `<div class="body">
+    ${media.length ? `<div class="u-atts">${media.map(a => a.thumb ? `<div class="${a.kind === 'video' ? 'vid' : ''}"><img src="${a.thumb}" alt="${esc(a.name)}" data-full="${a.kind === 'image' ? 'thumb' : ''}">${a.kind === 'video' ? `<span>🎬 ${a.frames} frames</span>` : ''}</div>` : `<div class="doc-chip"><span class="ic">${a.kind === 'video' ? '🎬' : '🖼'}</span><div><div class="nm">${esc(a.name)}</div></div></div>`).join('')}</div>` : ''}
+    ${docs.length ? `<div class="u-atts">${docs.map(a => `<div class="doc-chip"><span class="ic">${docIcon(a.name)}</span><div style="min-width:0"><div class="nm">${esc(a.name)}</div><div class="sub">${esc(a.sub || '')}</div></div></div>`).join('')}</div>` : ''}
+    ${m.text ? `<div class="bubble">${esc(m.text)}</div>` : ''}
+    <div class="u-actions">
+      <button class="act" data-act="copy-user" aria-label="Copy message">${ICON.copy}</button>
+      <button class="act" data-act="edit" aria-label="Edit message" title="Edit">${ICON.edit}</button>
+    </div></div>`;
+  return el;
+}
+function botEl(m, isLast) {
+  const el = document.createElement('div'); el.className = 'msg bot'; el.dataset.id = m.id;
+  el.innerHTML = `<div class="ava" aria-hidden="true">🎩</div><div class="body"><div class="steps"></div><div class="content md"></div><div class="extra"></div><div class="foot"></div></div>`;
+  paintBot(el, m, false, isLast);
+  return el;
+}
+function paintSteps(el, m, live) {
+  const steps = el.querySelector('.steps');
+  let html = '';
+  if (m.think && P.showThink) {
+    const lbl = live && !m.text && !m.thinkDone ? 'Thinking…' : `Thought for ${m.thinkSecs || 1}s`;
+    const open = steps.querySelector('.think')?.open ? ' open' : '';
+    html += `<details class="step think${live && !m.thinkDone ? ' live' : ''}"${open}><summary><span>💭</span><span class="lbl">${lbl}</span><span class="chev">▶</span></summary><div class="inner">${esc(m.think)}</div></details>`;
+  }
+  for (const [k, t] of (m.tools || []).entries()) {
+    const openAttr = steps.querySelector(`[data-tool="${k}"]`)?.open ? ' open' : '';
+    if (t.status === 'fail') { html += `<details class="step fail" data-tool="${k}"><summary><span>⚠️</span><span class="lbl">Search failed: ${esc(t.reason || 'unknown error')}</span></summary></details>`; continue; }
+    const running = t.status !== 'ok';
+    const label = running ? `Searching${t.query ? ` “${esc(t.query)}”` : ''}…` : `Searched “${esc(t.query || 'the web')}” · ${t.sources.length} source${t.sources.length === 1 ? '' : 's'}`;
+    html += `<details class="step${running ? ' live' : ''}" data-tool="${k}"${openAttr}><summary><span>🔍</span><span class="lbl">${label}</span>${running ? '' : '<span class="chev">▶</span>'}</summary>${running ? '' : `<div class="src-list">${t.sources.map(srcChip).join('')}</div>`}</details>`;
+  }
+  steps.innerHTML = html;
+  const inner = steps.querySelector('.think .inner'); if (inner && live) inner.scrollTop = inner.scrollHeight;
+}
+const srcChip = s => `<a class="src" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" title="${esc(s.title || s.url)}"><span class="fav">${esc(domainOf(s.url)[0] || '•')}</span><span class="lbl">${esc(domainOf(s.url))}</span></a>`;
+function paintBot(el, m, live, isLast) {
+  paintSteps(el, m, live);
+  const content = el.querySelector('.content'), extra = el.querySelector('.extra'), foot = el.querySelector('.foot');
+  if (m.error) {
+    content.innerHTML = m.text ? md(m.text) : '';
+    extra.innerHTML = `<div class="err-card" role="alert"><span>⚠️</span><span>${esc(m.error)}</span>${isLast ? '<button type="button" data-act="retry">Retry</button>' : ''}</div>`;
+  } else if (!m.text && live) {
+    const stepLive = (m.think && !m.thinkDone && P.showThink) || (m.tools || []).some(t => t.status !== 'ok' && t.status !== 'fail');
+    content.innerHTML = stepLive ? '' : '<span class="typing" aria-label="Jeeves is typing"><i></i><i></i><i></i></span>';
+    extra.innerHTML = '';
+  } else {
+    content.innerHTML = md(m.text);
+    if (live) content.lastElementChild?.classList.add('cursor');
+    const srcs = []; const seen = new Set();
+    (m.tools || []).forEach(t => (t.sources || []).forEach(s => { const d = domainOf(s.url); if (!seen.has(d)) { seen.add(d); srcs.push(s); } }));
+    extra.innerHTML = !live && srcs.length ? `<div class="src-list" style="padding:2px 0 0">${srcs.slice(0, 6).map(srcChip).join('')}</div>` : '';
+  }
+  if (live) { foot.innerHTML = ''; return; }
+  const meta = [];
+  if (m.meta) {
+    if (m.meta.secs) meta.push(`${m.meta.secs}s`);
+    if (m.meta.tps) meta.push(`${Math.round(m.meta.tps)} tok/s`);
+    if (m.meta.stopped) meta.push('stopped');
+    else if (m.meta.finish === 'length') meta.push('hit length limit');
+  }
+  foot.innerHTML = `${m.text ? `<button class="act" data-act="copy" title="Copy">${ICON.copy}<span class="lbl">Copy</span></button>
+    <div class="dd"><button class="act" data-act="dl" aria-haspopup="menu" title="Download">${ICON.down}<span class="lbl">Download</span></button></div>` : ''}
+    ${isLast ? `<button class="act" data-act="regen" title="Regenerate">${ICON.redo}<span class="lbl">Retry</span></button>` : ''}
+    ${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}`;
+}
+function docIcon(name) { const e = (name.split('.').pop() || '').toLowerCase(); return { pdf: '📕', docx: '📘', doc: '📘', pptx: '📙', ppt: '📙', csv: '📊' }[e] || '📄'; }
+
+/* ---------------- scrolling ---------------- */
+const scroller = $('scroller');
+function scrollBottom(force) { if (force || S.stick) scroller.scrollTop = scroller.scrollHeight; }
+function updateToBottom() {
+  const gap = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+  S.stick = gap < 120;
+  $('toBottom').hidden = S.stick || !curChat()?.messages.length;
+  $('topbar').classList.toggle('scrolled', scroller.scrollTop > 4);
+}
+scroller.addEventListener('scroll', updateToBottom, { passive: true });
+$('toBottom').addEventListener('click', () => { scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }); });
+
+/* ---------------- status / models ---------------- */
+function setStatus(kind, text) { const s = $('status'); s.className = 'status ' + kind; $('statusTxt').textContent = text; }
+async function loadModels() {
+  setStatus('', 'Connecting…');
+  try {
+    const r = await api('/api/models');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    S.models = (d.data || []).map(m => m.id);
+    if (!S.models.length) throw new Error('No model is loaded on the PC right now.');
+    if (!S.models.includes(P.model)) { P.model = S.models[0]; saveP('model'); }
+    $('model').innerHTML = S.models.map(id => `<option ${id === P.model ? 'selected' : ''}>${esc(id)}</option>`).join('');
+    $('modelField').hidden = S.models.length < 2;
+    setStatus('ok', shortModel(P.model));
+    $('status').title = `Connected · ${P.model}`;
+    return true;
+  } catch (e) {
+    setStatus('bad', 'Offline');
+    $('status').title = e.message + ' (click to retry)';
+    if (e.message !== 'Signed out') toast(/reach|PC|fetch/i.test(e.message) ? 'Jeeves is offline: the home PC may be asleep. Try again later.' : e.message, 'err', 5000);
+    return false;
+  }
+}
+$('status').addEventListener('click', () => { if (!S.controller) loadModels(); });
+
+/* ---------------- prompts ---------------- */
+function nowString() {
+  const d = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return d.toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) + ` (${tz})`;
+}
+function systemPrompt(web) {
+  const base = (P.system || '').trim();
+  let s = `You are Jeeves, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.`;
+  if (web) s += `\nYou can search the web with tavily_search. Use it for anything current (news, weather, prices, scores, deals, recent events). Trust results that match today's date and ignore older ones. Give exact figures and times from the best source and name the source.`;
+  return s;
+}
+
+/* ---------------- attachments ---------------- */
+const DOC_EXT = ['pdf', 'docx', 'pptx', 'txt', 'md', 'csv', 'doc', 'ppt'];
+const extOf = n => { const i = n.lastIndexOf('.'); return i >= 0 ? n.slice(i + 1).toLowerCase() : ''; };
+function drawScaled(src, w, h, max, q = 0.85) {
+  const k = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', q);
+}
+const loadImage = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Can't open this image format")); im.src = url; });
+async function processImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await loadImage(url);
+    return { items: [drawScaled(im, im.naturalWidth, im.naturalHeight, MAX_IMG)], thumb: drawScaled(im, im.naturalWidth, im.naturalHeight, THUMB, 0.7) };
+  } finally { URL.revokeObjectURL(url); }
+}
+const fmtT = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+const once = (el, ev) => new Promise((res, rej) => { el.addEventListener(ev, res, { once: true }); el.addEventListener('error', () => rej(new Error("This video format isn't supported here (try MP4)")), { once: true }); });
+async function processVideo(file, n, onProgress) {
+  const url = URL.createObjectURL(file), v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await once(v, 'loadeddata');
+    const dur = v.duration;
+    if (!isFinite(dur) || dur <= 0 || !v.videoWidth) throw new Error("Couldn't read this video");
+    const items = [], stamps = []; let thumb = '';
+    for (let i = 0; i < n; i++) {
+      const t = Math.min(dur - 0.05, dur * (i + 0.5) / n);
+      v.currentTime = t; await once(v, 'seeked');
+      items.push(drawScaled(v, v.videoWidth, v.videoHeight, MAX_FRAME)); stamps.push(fmtT(t));
+      if (!i) thumb = drawScaled(v, v.videoWidth, v.videoHeight, THUMB, 0.7);
+      onProgress(i + 1, n);
+    }
+    return { items, thumb, frames: n, note: `Video "${file.name}" (${fmtT(dur)} long): ${n} frames in order, taken at ${stamps.join(', ')}.` };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function processDoc(file) {
+  if (file.size > MAX_BODY) throw new Error(`Too large (${(file.size / 1048576).toFixed(1)} MB, max ~4 MB)`);
+  const r = await api('/api/extract?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Could not read file');
+  const tokens = Math.round(j.text.length / 4);
+  let sub = j.count ? `${j.count} ${j.unit}` : (j.chars < 1000 ? `${j.chars} chars` : `${Math.round(j.chars / 1000)}k chars`);
+  sub += ` · ~${tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'k' : tokens} tokens`;
+  if (j.truncated) sub += ' · trimmed';
+  return { items: [], text: j.text, sub, truncated: j.truncated };
+}
+function renderTray() {
+  $('tray').innerHTML = S.attachments.map(a => {
+    const x = `<button type="button" class="x" data-rm="${a.id}" aria-label="Remove ${esc(a.name)}">✕</button>`;
+    if (a.kind === 'doc') return `<div class="att doc ${a.error ? 'bad' : ''}" title="${esc(a.name)}"><span class="ic">${docIcon(a.name)}</span><div style="min-width:0"><div class="nm">${esc(a.name)}</div>${a.ready ? `<div class="sub">${esc(a.sub)}</div>` : a.error ? `<div class="sub">${esc(a.error)}</div>` : '<div class="prog sub">Reading…</div>'}</div>${x}</div>`;
+    return `<div class="att ${a.error ? 'bad' : ''}" title="${esc(a.error || a.name)}">${a.thumb ? `<img src="${a.thumb}" alt="">` : ''}
+      ${a.kind === 'video' && a.ready ? `<span class="tag">🎬 ${a.frames}</span>` : ''}
+      ${!a.ready && !a.error ? `<div class="prog">${a.progress ? esc(a.progress) : '<div class="spin"></div>'}</div>` : ''}
+      ${a.error ? `<div class="prog" style="color:var(--danger)">⚠️</div>` : ''}${x}</div>`;
+  }).join('');
+  updateSend();
+}
+async function addFiles(files) {
+  for (const f of files) {
+    const kind = DOC_EXT.includes(extOf(f.name)) ? 'doc' : f.type.startsWith('video/') ? 'video' : f.type.startsWith('image/') ? 'image' : null;
+    if (!kind) { toast(`Can't attach ${f.name}: unsupported type`, 'err'); continue; }
+    const a = { id: S.nextAttId++, kind, name: f.name, ready: false };
+    S.attachments.push(a); renderTray();
+    try {
+      const r = kind === 'doc' ? await processDoc(f) : kind === 'image' ? await processImage(f)
+        : await processVideo(f, P.frames, (i, n) => { a.progress = `${i}/${n}`; renderTray(); });
+      Object.assign(a, r, { ready: true });
+    } catch (err) { a.error = err.message; toast(`${f.name}: ${err.message}`, 'err', 4500); }
+    renderTray();
+  }
+}
+$('tray').addEventListener('click', e => {
+  const id = e.target.closest('[data-rm]')?.dataset.rm; if (!id) return;
+  S.attachments = S.attachments.filter(a => String(a.id) !== id); renderTray();
+});
+$('attachBtn').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', () => { addFiles([...$('file').files]); $('file').value = ''; });
+$('input').addEventListener('paste', e => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { if (e.dataTransfer?.types?.includes('Files')) { dragDepth++; $('drop').hidden = false; } });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; $('drop').hidden = true; if (e.dataTransfer?.files?.length) addFiles([...e.dataTransfer.files]); });
+
+/* ---------------- composer ---------------- */
+const input = $('input');
+function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + 'px'; }
+function updateSend() {
+  const b = $('send');
+  if (S.controller) { b.disabled = false; b.classList.add('stop'); b.innerHTML = ICON.stop; b.setAttribute('aria-label', 'Stop'); return; }
+  b.classList.remove('stop'); b.innerHTML = ICON.send; b.setAttribute('aria-label', 'Send');
+  const busy = S.attachments.some(a => !a.ready && !a.error);
+  b.disabled = busy || (!input.value.trim() && !S.attachments.some(a => a.ready));
+  b.title = busy ? 'Waiting for attachments…' : '';
+}
+input.addEventListener('input', () => { autosize(); updateSend(); });
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing && ((P.enterSend && !e.shiftKey) || e.metaKey || e.ctrlKey)) { e.preventDefault(); $('form').requestSubmit(); }
+  if (e.key === 'Escape' && S.controller) stopGen();
+});
+function setWeb(on) { P.web = on; saveP('web'); const c = $('webChip'); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); }
+$('webChip').addEventListener('click', () => { setWeb(!P.web); toast(P.web ? '🌐 Web search on' : 'Web search off', '', 1400); });
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (S.controller) { stopGen(); return; }
+  const text = input.value.trim();
+  if (S.attachments.some(a => !a.ready && !a.error)) { toast('Still preparing attachments…'); return; }
+  const atts = S.attachments.filter(a => a.ready);
+  if (!text && !atts.length) return;
+  S.attachments = []; renderTray();
+  input.value = ''; autosize(); updateSend();
+  send(text, atts);
+});
+$('sugg').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.web) setWeb(true);
+  input.value = b.dataset.p; autosize(); updateSend();
+  input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+  if (b.dataset.attach) $('file').click();
+});
+
+/* ---------------- sending ---------------- */
+function buildInput(text, atts) {
+  if (!atts.length) return text;
+  const notes = []; let imgN = 0;
+  const docs = atts.filter(a => a.kind === 'doc');
+  atts.forEach(a => { if (a.kind === 'video') notes.push(a.note); else if (a.kind === 'image') imgN++; });
+  if (imgN) notes.unshift(`${imgN} photo${imgN > 1 ? 's' : ''} attached.`);
+  let prompt = text || (docs.length === atts.length ? `Summarize the attached document${docs.length > 1 ? 's' : ''}.` : 'Describe what you see.');
+  if (notes.length) prompt += '\n\n[Attachments: ' + notes.join(' ') + ']';
+  docs.forEach(d => { prompt += `\n\n===== Attached document: ${d.name} (${d.sub}) =====\n${d.text}${d.truncated ? '\n[... document trimmed to fit ...]' : ''}\n===== End of ${d.name} =====`; });
+  const parts = [{ type: 'text', content: prompt }];
+  atts.forEach(a => (a.items || []).forEach(u => parts.push({ type: 'image', data_url: u })));
+  return parts.length === 1 ? prompt : parts;
+}
+function send(text, atts) {
+  const c = ensureChat();
+  if (!c.messages.length) c.title = (text || atts[0]?.name || 'New chat').replace(/\s+/g, ' ').slice(0, 60);
+  const um = { id: uid(), role: 'user', text, ts: Date.now(), ctxBefore: c.prevId,
+    atts: atts.map(a => ({ kind: a.kind, name: a.name, thumb: a.thumb, sub: a.sub, frames: a.frames })) };
+  const payload = buildInput(text, atts);
+  S.inputs.set(um.id, { payload, web: P.web });
+  c.messages.push(um); c.updated = Date.now();
+  $('welcome').hidden = true; $('title').textContent = c.title;
+  const prevBot = $('thread').querySelector('.msg.bot:last-child');
+  if (prevBot) { const m = c.messages.find(x => x.id === prevBot.dataset.id); if (m) paintBot(prevBot, m, false, false); }
+  $('thread').appendChild(userEl(um));
+  S.stick = true; scrollBottom(true);
+  renderChatList(); saveChats();
+  runTurn(c, um, payload, P.web);
+}
+async function runTurn(c, um, payload, web, isRetryFresh = false) {
+  const bm = { id: uid(), role: 'bot', text: '', think: '', tools: [], ts: Date.now() };
+  c.messages.push(bm);
+  const el = botEl(bm, true); $('thread').appendChild(el); paintBot(el, bm, true, true);
+  scrollBottom(); setStatus('busy', 'Thinking…');
+
+  const ctx = isRetryFresh ? null : um.ctxBefore;
+  let input = payload;
+  if (ctx) { const stamp = `[Current date and time: ${nowString()}]\n`; input = typeof input === 'string' ? stamp + input : [{ ...input[0], content: stamp + input[0].content }, ...input.slice(1)]; }
+  const body = { model: P.model || S.models[0], input, stream: true, web, temperature: +P.temp, max_output_tokens: Math.min(+P.maxTokens || 4096, S.maxOut) };
+  if (!ctx) body.system_prompt = systemPrompt(web);
+  if (P.reasoning) body.reasoning = P.reasoning;
+  if (ctx) body.previous_response_id = ctx;
+  const json = JSON.stringify(body);
+  if (json.length > MAX_BODY) {
+    bm.error = `This message is ${(json.length / 1048576).toFixed(1)} MB with attachments; the limit is about 4.3 MB. Remove a photo, use fewer video frames, or a smaller document.`;
+    paintBot(el, bm, false, true); finish(c); return;
+  }
+
+  S.controller = new AbortController(); updateSend();
+  const t0 = performance.now(); let thinkStart = 0, raf = 0, cur = null;
+  const repaint = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; paintBot(el, bm, true, true); scrollBottom(); }); };
+  try {
+    const r = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json, signal: S.controller.signal });
+    if (!r.ok) {
+      let msg = await r.text(); try { msg = JSON.parse(msg).error || msg; } catch {}
+      if (ctx && /previous|response.*(not|unknown|found)|no such response/i.test(msg)) {
+        c.messages = c.messages.filter(m => m !== bm); el.remove(); S.controller = null;
+        toast('Earlier context expired, so continuing fresh', '', 3500);
+        return runTurn(c, um, payload, web, true);
+      }
+      throw new Error(msg || 'HTTP ' + r.status);
+    }
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n'); buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        let ev; try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
+        switch (ev.type) {
+          case 'model_load.start': setStatus('busy', 'Loading model…'); break;
+          case 'model_load.progress': setStatus('busy', `Loading ${Math.round((ev.progress || 0) * 100)}%`); break;
+          case 'reasoning.start': thinkStart = performance.now(); setStatus('busy', 'Thinking…'); break;
+          case 'reasoning.delta': if (!thinkStart) thinkStart = performance.now(); bm.think += ev.content || ''; repaint(); break;
+          case 'reasoning.end': bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); repaint(); break;
+          case 'tool_call.start': if (bm.think && !bm.thinkDone) { bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); }
+            cur = { query: '', sources: [], status: 'running' }; bm.tools.push(cur); setStatus('busy', 'Searching…'); repaint(); break;
+          case 'tool_call.arguments': if (!cur) { cur = { query: '', sources: [], status: 'running' }; bm.tools.push(cur); } cur.query = queryOf(ev.arguments); repaint(); break;
+          case 'tool_call.success':
+            if (!cur) { cur = { sources: [] }; bm.tools.push(cur); }
+            cur.query = cur.query || queryOf(ev.arguments); cur.sources = parseSources(ev.output); cur.status = 'ok'; cur = null;
+            thinkStart = performance.now(); bm.thinkDone = false; setStatus('busy', 'Reading results…'); repaint(); break;
+          case 'tool_call.failure':
+            if (!cur) { cur = {}; bm.tools.push(cur); } cur.status = 'fail'; cur.reason = ev.reason; cur = null; repaint(); break;
+          case 'message.start': if (bm.think && !bm.thinkDone) { bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); } setStatus('busy', 'Writing…'); break;
+          case 'message.delta': bm.text += ev.content || ''; repaint(); break;
+          case 'error': throw new Error(ev.error?.message || 'Something went wrong');
+          case 'chat.end': {
+            const res = ev.result || {};
+            if (res.response_id) c.prevId = res.response_id;
+            bm.meta = { tps: res.stats?.tokens_per_second };
+            const out = (res.output || []).filter(o => o.type === 'message').pop();
+            if (out && out.finish_reason) bm.meta.finish = out.finish_reason;
+            break;
+          }
+        }
+      }
+    }
+    if (!bm.text && !bm.error) bm.error = 'No answer came back. Try again, or raise "Max reply length" in Settings.';
+  } catch (e) {
+    if (e.name === 'AbortError') { bm.meta = { ...(bm.meta || {}), stopped: true }; if (!bm.text) bm.text = '_Stopped._'; }
+    else if (e.message !== 'Signed out') bm.error = /fetch|network/i.test(e.message) ? 'Connection lost. Check your internet and try again.' : e.message;
+  }
+  if (raf) cancelAnimationFrame(raf);
+  bm.thinkDone = true; if (bm.think && !bm.thinkSecs) bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000));
+  bm.meta = { ...(bm.meta || {}), secs: ((performance.now() - t0) / 1000).toFixed(1) };
+  bm.tools = bm.tools.filter(t => t.status === 'ok' || t.status === 'fail');
+  paintBot(el, bm, false, true);
+  finish(c);
+}
+function finish(c) {
+  S.controller = null; updateSend(); c.updated = Date.now(); saveChats(); renderChatList();
+  setStatus(S.models.length ? 'ok' : 'bad', S.models.length ? shortModel(P.model) : 'Offline');
+  scrollBottom(); updateToBottom();
+}
+function stopGen() { if (S.controller) S.controller.abort(); }
+function parseSources(output) {
+  try {
+    let o = typeof output === 'string' ? JSON.parse(output) : output;
+    if (Array.isArray(o)) o = o.map(x => x?.text || '').join('');
+    if (typeof o === 'string') o = JSON.parse(o);
+    return (o.results || []).filter(r => r.url).map(r => ({ title: r.title || r.url, url: r.url }));
+  } catch { return []; }
+}
+function queryOf(args) { if (!args) return ''; if (typeof args === 'string') { try { args = JSON.parse(args); } catch { return args; } } return args.query || ''; }
+
+/* ---------------- message actions ---------------- */
+$('thread').addEventListener('click', async e => {
+  const img = e.target.closest('.u-atts img'); if (img) { lightbox(img.src); return; }
+  const cc = e.target.closest('.copy-code'); if (cc) { copyText(cc.closest('.code').querySelector('code').textContent, cc); return; }
+  const btn = e.target.closest('[data-act]'); if (!btn) return;
+  const msgEl = btn.closest('.msg'), c = curChat(); if (!c || !msgEl) return;
+  const idx = c.messages.findIndex(m => m.id === msgEl.dataset.id), m = c.messages[idx];
+  if (!m) return;
+  switch (btn.dataset.act) {
+    case 'copy': copyText(m.text, btn); break;
+    case 'copy-user': copyText(m.text || '', null); break;
+    case 'dl': toggleDl(btn, m); break;
+    case 'retry': case 'regen': regenerate(c, idx); break;
+    case 'edit': editUser(c, idx); break;
+  }
+});
+function regenerate(c, botIdx) {
+  if (S.controller) return;
+  const um = c.messages[botIdx - 1]; if (!um || um.role !== 'user') return;
+  let saved = S.inputs.get(um.id);
+  if (!saved) {
+    if (um.atts?.length) { toast('Attachments from earlier sessions can’t be re-sent. Attach them again.', 'err', 4500); return; }
+    saved = { payload: um.text, web: P.web };
+  }
+  c.messages.splice(botIdx); c.prevId = um.ctxBefore;
+  [...$('thread').children].slice(botIdx).forEach(x => x.remove());
+  runTurn(c, um, saved.payload, saved.web);
+}
+function editUser(c, idx) {
+  if (S.controller) return;
+  const um = c.messages[idx];
+  if (idx !== c.messages.length - 2 && idx !== c.messages.length - 1) { input.value = um.text; autosize(); updateSend(); input.focus(); toast('Copied into the message box'); return; }
+  c.messages.splice(idx); c.prevId = um.ctxBefore;
+  renderThread(); saveChats();
+  input.value = um.text; autosize(); updateSend(); input.focus();
+  if (um.atts?.length) toast('Re-attach files if you still need them', '', 3000);
+}
+
+/* ---------------- downloads ---------------- */
+let openDd = null;
+function closeDd() { if (openDd) { openDd.remove(); openDd = null; } }
+function toggleDl(btn, m) {
+  const wasMine = openDd && openDd.parentElement === btn.parentElement;
+  closeDd(); if (wasMine) return;
+  const menu = document.createElement('div'); menu.className = 'dd-menu'; menu.setAttribute('role', 'menu');
+  menu.innerHTML = `<button data-f="pdf">📕 PDF <small>print-ready</small></button><button data-f="docx">📘 Word <small>.docx</small></button><button data-f="md">📝 Markdown <small>.md</small></button>`;
+  btn.parentElement.appendChild(menu); openDd = menu;
+  if (btn.getBoundingClientRect().top < 220) menu.classList.add('down');
+  menu.addEventListener('click', ev => {
+    const f = ev.target.closest('[data-f]')?.dataset.f; if (!f) return;
+    closeDd(); const text = trimChatter(m.text);
+    if (f === 'pdf') exportPdf(text); else if (f === 'docx') exportDocx(text); else { download(new Blob([text + '\n'], { type: 'text/markdown' }), docName(text) + '.md'); toast('Markdown downloaded', 'ok', 1800); }
+  });
+}
+document.addEventListener('click', e => { if (openDd && !e.target.closest('.dd')) closeDd(); if (!e.target.closest('.sb-foot')) $('meMenu').hidden = true; });
+const CHATTER_END = /^(let me know|feel free|i hope|hope this|would you like|if you('d| would| want| need| have)|happy to|good luck|these (changes|edits)|i('ve| have) (made|kept|updated|formatted)|note:)/i;
+function trimChatter(text) {
+  let lines = text.replace(/\r\n/g, '\n').split('\n');
+  const h = lines.findIndex(l => /^#{1,6}\s/.test(l.trim()));
+  if (h > 0) { const pre = lines.slice(0, h).join('\n').trim(); if (pre.length < 240 && !/^\s*([-*+|]|\d+[.)])\s/m.test(pre)) lines = lines.slice(h); }
+  const paras = lines.join('\n').trim().split(/\n\s*\n/);
+  while (paras.length > 1) { const last = paras[paras.length - 1].trim(); if (/^(-{3,}|\*{3,})$/.test(last) || (last.length < 400 && CHATTER_END.test(last.replace(/^[*_>\s]+/, '')))) paras.pop(); else break; }
+  return paras.join('\n\n').trim();
+}
+function docName(text) {
+  const h = text.match(/^#{1,6}\s+(.+)$/m);
+  const base = (h ? h[1] : 'Jeeves ' + new Date().toISOString().slice(0, 10)).replace(/[*_`#]/g, '').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim();
+  return base.replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'Jeeves reply';
+}
+function download(blob, filename) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function exportDocx(text) {
+  const t = setTimeout(() => toast('Building Word file…', '', 1500), 300);
+  try {
+    const r = await api('/api/export-docx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markdown: text }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+    download(await r.blob(), docName(text) + '.docx'); clearTimeout(t); toast('Word file downloaded', 'ok', 1800);
+  } catch (e) { clearTimeout(t); toast('Word export failed: ' + e.message, 'err'); }
+}
+function printHtml(text) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(docName(text))}</title><style>
+    @page { size: letter; margin: 0.6in 0.7in; }
+    body { font: 10.5pt/1.5 -apple-system, "Helvetica Neue", Calibri, Arial, sans-serif; color: #111; max-width: 7.2in; margin: 24px auto; padding: 0 16px; }
+    h1 { font-size: 20pt; margin: 0 0 4pt; } h2 { font-size: 13pt; color: #1f3a5f; border-bottom: 1px solid #c9ced6; padding-bottom: 2pt; margin: 14pt 0 5pt; }
+    h3 { font-size: 11pt; margin: 10pt 0 3pt; } h4 { font-size: 10.5pt; margin: 8pt 0 2pt; } p { margin: 3pt 0 6pt; }
+    ul, ol { margin: 2pt 0 6pt; padding-left: 18pt; } li { margin: 1.5pt 0; } li.task { list-style: none; margin-left: -14pt; }
+    hr { border: 0; border-top: 1px solid #c9ced6; margin: 8pt 0; } blockquote { margin: 6pt 0; padding: 2pt 10pt; border-left: 3px solid #c9ced6; color: #444; }
+    table { border-collapse: collapse; width: 100%; margin: 6pt 0; font-size: 10pt; } th, td { border: 1px solid #c9ced6; padding: 3pt 6pt; text-align: left; vertical-align: top; } th { background: #f1f3f6; }
+    a { color: #1f3a5f; } code { font-family: Menlo, Consolas, monospace; font-size: 9.5pt; background: #f3f4f6; padding: 0 3px; border-radius: 3px; }
+    .code { border: 1px solid #e3e5e8; border-radius: 6px; margin: 6pt 0; } .code .bar { display: none; } pre { margin: 0; padding: 6pt 8pt; white-space: pre-wrap; background: #f6f7f9; }
+    .table-wrap { overflow: visible; } h1, h2, h3, h4 { break-after: avoid; } li, tr, .code { break-inside: avoid; }
+    .tip { position: sticky; top: 0; background: #fffbe6; border: 1px solid #f0d78c; padding: 10px 12px; border-radius: 8px; margin-bottom: 18px; font-size: 13px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .tip button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 0; background: #111; color: #fff; cursor: pointer; }
+    @media print { .tip { display: none; } body { margin: 0; max-width: none; padding: 0; } }
+  </style></head><body><div class="tip"><button onclick="print()">Save as PDF</button><span>Choose <b>Save as PDF</b> as the destination. Turn off <b>Headers and footers</b> for a clean page.</span></div>${md(text)}
+  <script>addEventListener('load', () => setTimeout(() => print(), 350));<\/script></body></html>`;
+}
+function exportPdf(text) {
+  const html = printHtml(text);
+  const w = window.open('', '_blank');
+  if (w) { w.document.open(); w.document.write(html); w.document.close(); return; }
+  // Pop-up blocked: print from a hidden frame instead.
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.appendChild(f);
+  f.contentDocument.open(); f.contentDocument.write(html.replace(/<script>[\s\S]*?<\/script>/, '')); f.contentDocument.close();
+  setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch { toast('Allow pop-ups to export PDF', 'err'); } setTimeout(() => f.remove(), 60000); }, 400);
+}
+
+/* ---------------- lightbox ---------------- */
+function lightbox(src) {
+  const d = document.createElement('div'); d.className = 'lightbox'; d.innerHTML = `<img src="${src}" alt="">`;
+  d.addEventListener('click', () => d.remove()); document.body.appendChild(d);
+  const k = e => { if (e.key === 'Escape') { d.remove(); removeEventListener('keydown', k); } }; addEventListener('keydown', k);
+}
+
+/* ---------------- sidebar / drawer / menus ---------------- */
+const app = $('app');
+const mobile = () => matchMedia('(max-width: 820px)').matches;
+function syncMenuBtn() { $('menuBtn').hidden = !(mobile() || app.classList.contains('collapsed')); }
+function openDrawer() { app.classList.add('drawer'); }
+function closeDrawer() { app.classList.remove('drawer'); }
+$('menuBtn').addEventListener('click', () => { if (mobile()) openDrawer(); else { app.classList.remove('collapsed'); P.collapsed = false; saveP('collapsed'); syncMenuBtn(); } });
+$('collapse').addEventListener('click', () => { app.classList.add('collapsed'); P.collapsed = true; saveP('collapsed'); syncMenuBtn(); });
+$('closeDrawer').addEventListener('click', closeDrawer);
+$('scrim').addEventListener('click', closeDrawer);
+addEventListener('resize', syncMenuBtn);
+$('newChat').addEventListener('click', newChat);
+$('newChat2').addEventListener('click', newChat);
+$('chats').addEventListener('click', e => {
+  const del = e.target.closest('[data-del]'); if (del) { e.stopPropagation(); deleteChat(del.dataset.del); return; }
+  const it = e.target.closest('.chat-item'); if (it) openChat(it.dataset.id);
+});
+$('chats').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('chat-item')) openChat(e.target.dataset.id); });
+$('meBtn').addEventListener('click', e => { e.stopPropagation(); $('meMenu').hidden = !$('meMenu').hidden; });
+$('logout').addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/login.html'; });
+// swipe to close the drawer on phones
+let sx = null;
+$('sidebar').addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true });
+$('sidebar').addEventListener('touchend', e => { if (sx !== null && sx - e.changedTouches[0].clientX > 60) closeDrawer(); sx = null; }, { passive: true });
+
+/* ---------------- theme ---------------- */
+function applyTheme() {
+  const dark = P.theme === 'dark' || (P.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('themeLbl').textContent = 'Theme: ' + P.theme[0].toUpperCase() + P.theme.slice(1);
+}
+$('themeBtn').addEventListener('click', () => { P.theme = { system: 'light', light: 'dark', dark: 'system' }[P.theme]; saveP('theme'); applyTheme(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+
+/* ---------------- settings dialog ---------------- */
+const dlg = $('settings');
+function segInit(id, key, cast = String) {
+  const seg = $(id);
+  const paint = () => [...seg.children].forEach(b => b.classList.toggle('on', String(b.dataset.v) === String(P[key])));
+  seg.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P[key] = cast(b.dataset.v); saveP(key); paint(); });
+  paint();
+}
+function openSettings() {
+  $('meMenu').hidden = true; closeDrawer();
+  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend;
+  $('maxTokens').max = S.maxOut; $('maxTokens').value = Math.min(P.maxTokens, S.maxOut); $('maxTokVal').textContent = `${(+$('maxTokens').value).toLocaleString()} tokens`;
+  dlg.showModal();
+}
+$('openSettings').addEventListener('click', openSettings);
+dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
+$('system').addEventListener('change', () => { P.system = $('system').value; saveP('system'); if (curChat()?.messages.length) toast('Saved: applies from your next new chat', '', 2600); });
+$('showThink').addEventListener('change', () => { P.showThink = $('showThink').checked; saveP('showThink'); renderThread(); });
+$('enterSend').addEventListener('change', () => { P.enterSend = $('enterSend').checked; saveP('enterSend'); input.setAttribute('enterkeyhint', P.enterSend ? 'send' : 'enter'); });
+$('maxTokens').addEventListener('input', () => { P.maxTokens = +$('maxTokens').value; saveP('maxTokens'); $('maxTokVal').textContent = `${P.maxTokens.toLocaleString()} tokens`; });
+$('model').addEventListener('change', () => { P.model = $('model').value; saveP('model'); setStatus('ok', shortModel(P.model)); const c = curChat(); if (c) c.prevId = null; toast('Model changed: starting fresh context'); });
+$('clearChats').addEventListener('click', () => { if (!confirm('Delete all your chats on this device?')) return; S.chats = []; saveChats(true); newChat(); dlg.close(); toast('All chats deleted', 'ok'); });
+segInit('reasoningSeg', 'reasoning'); segInit('tempSeg', 'temp', Number); segInit('framesSeg', 'frames', Number);
+
+/* ---------------- keyboard shortcuts ---------------- */
+$('ncKbd').textContent = isMac ? '⌘⇧O' : 'Ctrl⇧O';
+addEventListener('keydown', e => {
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat(); }
+  if (e.key === 'Escape') { closeDrawer(); closeDd(); $('meMenu').hidden = true; }
+  if (e.key === '/' && document.activeElement === document.body) { e.preventDefault(); input.focus(); }
+});
+
+/* ---------------- boot ---------------- */
+(async function boot() {
+  applyTheme(); syncMenuBtn();
+  if (P.collapsed && !mobile()) app.classList.add('collapsed'); syncMenuBtn();
+  setWeb(P.web); input.setAttribute('enterkeyhint', P.enterSend ? 'send' : 'enter');
+  if (isTouch) input.placeholder = 'Message Jeeves';
+  updateSend();
+  let me;
+  try { me = await (await api('/api/me')).json(); } catch { return; }
+  if (me.error) { toast(me.error, 'err', 6000); return; }
+  S.user = me.user; S.isAdmin = !!me.isAdmin; S.maxOut = me.maxOutputTokens || 8192;
+  if (P.maxTokens > S.maxOut) { P.maxTokens = Math.min(4096, S.maxOut); saveP('maxTokens'); }
+  $('who').textContent = me.user;
+  const av = $('avatar'); av.textContent = (me.user[0] || '?').toUpperCase(); av.style.background = `hsl(${hashHue(me.user)} 55% 50%)`;
+  $('analyticsLink').hidden = !S.isAdmin;
+  const h = new Date().getHours();
+  $('hello').textContent = `${h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}, ${firstName(me.user)}`;
+  loadChats(); S.chatId = null; renderChatList(); renderThread();
+  loadModels();
+  if (!isTouch) input.focus();
+})();

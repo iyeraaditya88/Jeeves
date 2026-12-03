@@ -2,639 +2,162 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#fbfaf8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Jeeves">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Jeeves</title>
-<style>
-  :root {
-    --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --muted:#8a92a6;
-    --accent:#7aa2ff; --user:#1f2a44; --danger:#ff6b6b; --ok:#3ddc84;
-    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-  * { box-sizing:border-box; }
-  html,body { height:100%; margin:0; background:var(--bg); color:var(--text);
-    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
-  .app { display:grid; grid-template-columns: 290px 1fr; height:100%; }
-  aside { background:var(--panel); border-right:1px solid var(--line); padding:18px; display:flex; flex-direction:column; gap:16px; overflow:auto; }
-  aside h1 { font-size:16px; margin:0; display:flex; align-items:center; gap:8px; }
-  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); display:inline-block; }
-  .dot.ok { background:var(--ok); } .dot.bad { background:var(--danger); }
-  label { font-size:12px; color:var(--muted); display:block; margin-bottom:6px; text-transform:uppercase; letter-spacing:.04em; }
-  select, textarea, input { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
-  textarea { resize:vertical; }
-  button { background:var(--accent); color:#0b0f1a; border:0; border-radius:8px; padding:9px 14px; cursor:pointer; font:inherit; font-weight:600; }
-  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
-  button.stop { background:var(--danger); color:#fff; }
-  .row { display:flex; gap:8px; align-items:center; }
-  .small { font-size:12px; color:var(--muted); }
-  .toggle { text-transform:none; letter-spacing:0; font-size:14px; color:var(--text); margin:0; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); cursor:pointer; }
-  .toggle b { font-weight:600; }
-  .toggle input { width:auto; accent-color: var(--accent); transform: scale(1.2); }
-  main { display:flex; flex-direction:column; height:100%; min-width:0; }
-  #log { flex:1; overflow:auto; padding:28px max(24px, calc((100% - 820px)/2)); }
-  .msg { margin:0 0 18px; display:flex; }
-  .msg.user { justify-content:flex-end; }
-  .bubble { max-width:85%; padding:12px 16px; border-radius:14px; overflow-wrap:anywhere; }
-  .user .bubble { background:var(--user); border-bottom-right-radius:4px; }
-  .assistant .bubble { background:var(--panel); border:1px solid var(--line); border-bottom-left-radius:4px; }
-  .bubble pre { background:#0b0d12; border:1px solid var(--line); padding:10px 12px; border-radius:8px; overflow:auto; font-family:var(--mono); font-size:13px; }
-  .bubble code { font-family:var(--mono); font-size:13px; background:#0b0d12; padding:1px 5px; border-radius:4px; }
-  .bubble pre code { background:none; padding:0; }
-  .bubble a { color:var(--accent); }
-  details.think { margin-bottom:8px; font-size:13px; color:var(--muted); }
-  details.think summary, details.tool summary { cursor:pointer; user-select:none; }
-  details.think > div { white-space:pre-wrap; border-left:2px solid var(--line); padding-left:10px; margin-top:6px; }
-  .tools { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; }
-  details.tool { font-size:13px; border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:#12151b; }
-  details.tool.fail { border-color:#5a2a2a; }
-  details.tool ul { margin:6px 0 2px; padding-left:18px; }
-  details.tool li { margin:2px 0; }
-  .status { font-size:12px; color:var(--muted); margin-bottom:6px; }
-  .meta { font-size:11px; color:var(--muted); margin-top:8px; }
-  .actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; padding-top:10px; border-top:1px solid var(--line); }
-  .actions button { background:transparent; color:var(--text); border:1px solid var(--line); padding:4px 10px; font-size:12px; font-weight:500; border-radius:7px; }
-  .actions button:hover { border-color:var(--accent); color:var(--accent); }
-  .actions .ok { color:var(--ok); border-color:var(--ok); }
-  .content ul, .content ol { margin:6px 0 6px 0; padding-left:22px; }
-  .content li { margin:2px 0; }
-  .content h1, .content h2, .content h3, .content h4 { margin:14px 0 6px; line-height:1.3; }
-  .content h1 { font-size:20px; } .content h2 { font-size:17px; } .content h3 { font-size:15px; } .content h4 { font-size:14px; }
-  .content p { margin:6px 0; }
-  .content hr { border:0; border-top:1px solid var(--line); margin:12px 0; }
-  .content table { border-collapse:collapse; margin:8px 0; font-size:13px; }
-  .content th, .content td { border:1px solid var(--line); padding:5px 9px; text-align:left; vertical-align:top; }
-  .content th { background:#12151b; }
-  .err { color:var(--danger); }
-  .empty { color:var(--muted); text-align:center; margin-top:18vh; }
-  form { border-top:1px solid var(--line); padding:14px max(24px, calc((100% - 820px)/2)); display:flex; gap:10px; align-items:flex-end; }
-  form textarea { flex:1; max-height:200px; min-height:46px; }
-  .composer { border-top:1px solid var(--line); padding:10px max(24px, calc((100% - 820px)/2)) 14px; }
-  .composer form { border:0; padding:0; }
-  #attachBtn { background:transparent; color:var(--text); border:1px solid var(--line); font-size:18px; padding:8px 12px; }
-  .tray { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
-  .tray:empty { display:none; }
-  .chip { position:relative; width:84px; height:84px; border-radius:10px; overflow:hidden; border:1px solid var(--line); background:#0b0d12; }
-  .chip img { width:100%; height:100%; object-fit:cover; display:block; }
-  .chip .tag { position:absolute; left:4px; bottom:4px; font-size:10px; background:rgba(0,0,0,.7); padding:1px 5px; border-radius:4px; }
-  .chip .x { position:absolute; top:3px; right:3px; width:20px; height:20px; padding:0; border-radius:50%; background:rgba(0,0,0,.75); color:#fff; font-size:12px; line-height:20px; }
-  .chip .busy { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--muted); background:rgba(0,0,0,.55); text-align:center; padding:4px; }
-  .chip.bad { border-color:var(--danger); }
-  .chip.doc { width:auto; min-width:150px; max-width:240px; padding:10px 28px 10px 10px; display:flex; flex-direction:column; justify-content:center; gap:2px; }
-  .chip.doc .ico { font-size:22px; line-height:1; }
-  .chip.doc .nm { font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .chip.doc .sub { font-size:11px; color:var(--muted); }
-  .chip.doc .busy { position:static; background:none; justify-content:flex-start; padding:0; }
-  .docchip { display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel); font-size:13px; }
-  .docchip .sub { color:var(--muted); font-size:11px; }
-  .thumbs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; justify-content:flex-end; }
-  .thumbs img { width:120px; height:120px; object-fit:cover; border-radius:8px; border:1px solid var(--line); }
-  .thumbs .v { position:relative; } .thumbs .v span { position:absolute; left:5px; bottom:5px; font-size:11px; background:rgba(0,0,0,.7); padding:1px 6px; border-radius:4px; }
-  main.drag::after { content:'Drop photos, videos or documents'; position:fixed; inset:0; left:290px; display:flex; align-items:center; justify-content:center; font-size:20px; background:rgba(122,162,255,.12); border:2px dashed var(--accent); pointer-events:none; }
-  @media (max-width: 760px) { .app { grid-template-columns:1fr; } aside { display:none; } }
-</style>
+<script>
+  // Apply the theme before paint, so there is no flash.
+  try { const t = localStorage.getItem('jeeves:theme') || 'system';
+    document.documentElement.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t; } catch {}
+</script>
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<div class="app">
-  <aside>
-    <h1><span id="status" class="dot"></span> Jeeves</h1>
-    <label class="toggle" for="web"><span>🌐 <b>Web search</b><br><span class="small" id="pluginName">mcp/web-search</span></span><input type="checkbox" id="web"></label>
-    <div>
-      <label>Model</label>
-      <div class="row"><select id="model"></select><button class="ghost" id="refresh" title="Reload models">↻</button></div>
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar" aria-label="Chats">
+    <div class="sb-head">
+      <div class="brand"><div class="logo">🎩</div>Jeeves</div>
+      <button class="icon-btn only-desktop" id="collapse" title="Hide sidebar" aria-label="Hide sidebar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+      </button>
+      <button class="icon-btn only-mobile" id="closeDrawer" aria-label="Close menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
     </div>
-    <div>
-      <label>System prompt</label>
-      <textarea id="system" rows="4" placeholder="You are a helpful assistant."></textarea>
-      <div class="small">Today's date &amp; time are added automatically.</div>
+    <button class="new-chat" id="newChat">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      New chat <kbd class="only-desktop" id="ncKbd"></kbd>
+    </button>
+    <nav class="chats" id="chats"></nav>
+    <div class="sb-foot">
+      <button class="me" id="meBtn" aria-haspopup="menu">
+        <span class="avatar" id="avatar">?</span><span class="name" id="who">…</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 15l5-5 5 5"/></svg>
+      </button>
+      <div class="menu" id="meMenu" role="menu" hidden>
+        <button id="openSettings">⚙️ <span>Settings</span></button>
+        <a id="analyticsLink" href="/admin.html" hidden>📊 <span>Analytics</span></a>
+        <button id="themeBtn">🌓 <span id="themeLbl">Theme: System</span></button>
+        <hr>
+        <button id="logout" class="danger">↪ <span>Log out</span></button>
+      </div>
     </div>
-    <div>
-      <label>Max output tokens</label>
-      <input id="maxTokens" type="number" value="4096" min="1" max="32768">
-    </div>
-    <div>
-      <label>Temperature: <span id="tempVal">0.7</span></label>
-      <input id="temp" type="range" min="0" max="1" step="0.05" value="0.7">
-    </div>
-    <div>
-      <label>Reasoning</label>
-      <select id="reasoning">
-        <option value="">Auto (model default)</option>
-        <option value="off">Off (fastest)</option>
-        <option value="low">Low</option>
-        <option value="medium">Medium</option>
-        <option value="high">High</option>
-      </select>
-    </div>
-    <div>
-      <label>Video frames sent</label>
-      <select id="frames"><option>4</option><option selected>8</option><option>12</option><option>16</option></select>
-      <div class="small">Videos are sampled into still frames (no audio).</div>
-    </div>
-    <div class="row"><input type="checkbox" id="showThink" style="width:auto" checked><span class="small">Show reasoning</span></div>
-    <button class="ghost" id="newChat">+ New chat</button>
-    <a class="ghost" id="analyticsLink" href="/admin.html" style="display:none;text-align:center;padding:9px 14px;border-radius:8px;color:var(--text);text-decoration:none;border:1px solid var(--line)">📊 Analytics</a>
-    <div class="row small" style="justify-content:space-between">Signed in as <b id="who" style="color:var(--text)">…</b><button class="ghost" id="logout" style="padding:4px 10px;font-size:12px">Log out</button></div>
   </aside>
-  <main>
-    <div id="log"><div class="empty">Hi! Ask me anything. Turn on 🌐 for live info from the web.</div></div>
-    <div class="composer">
-      <div class="tray" id="tray"></div>
-      <form id="form">
-        <button type="button" id="attachBtn" title="Attach photos, videos, PDF, Word or PowerPoint">📎</button>
-        <input type="file" id="file" accept="image/*,video/*,.pdf,.docx,.pptx,.txt,.md,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation" multiple hidden>
-        <textarea id="input" rows="1" placeholder="Message… (Enter to send · drop photos, videos, PDF, Word, PowerPoint)"></textarea>
-        <button id="send" type="submit">Send</button>
-      </form>
+  <div class="scrim" id="scrim"></div>
+
+  <main class="main" id="main">
+    <header class="topbar" id="topbar">
+      <button class="icon-btn" id="menuBtn" aria-label="Open menu" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="title" id="title">New chat</div>
+      <span class="status" id="status" title="Connection to the model"><span class="dot"></span><span id="statusTxt">Connecting…</span></span>
+      <button class="icon-btn only-mobile" id="newChat2" aria-label="New chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>
+      </button>
+    </header>
+
+    <div class="scroller" id="scroller">
+      <div id="welcome" class="welcome">
+        <div class="big">🎩</div>
+        <h1 id="hello">Hello!</h1>
+        <p>Ask anything, attach photos or documents, or turn on 🌐 Web for live info.</p>
+        <div class="sugg" id="sugg">
+          <button data-p="Help me polish this so it sounds clear and friendly:&#10;&#10;"><span class="e">✍️</span><span><b>Polish my writing</b><span>Emails, messages, cover letters</span></span></button>
+          <button data-attach="1" data-p="Summarize this document: key points, then action items."><span class="e">📄</span><span><b>Summarize a document</b><span>PDF, Word or PowerPoint</span></span></button>
+          <button data-web="1" data-p="What are today's top news stories? Give me a quick rundown with sources."><span class="e">🌐</span><span><b>What's happening today</b><span>Live news with sources</span></span></button>
+          <button data-p="Brainstorm 10 creative ideas for "><span class="e">💡</span><span><b>Brainstorm ideas</b><span>Gifts, trips, names, plans</span></span></button>
+        </div>
+      </div>
+      <div class="thread" id="thread" aria-live="polite"></div>
     </div>
+
+    <footer class="composer-wrap">
+      <button class="to-bottom" id="toBottom" aria-label="Scroll to latest" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+      </button>
+      <form class="composer" id="form" autocomplete="off">
+        <div class="tray" id="tray"></div>
+        <label class="sr" for="input">Message Jeeves</label>
+        <textarea id="input" rows="1" placeholder="Message Jeeves…" enterkeyhint="send"></textarea>
+        <div class="c-row">
+          <button type="button" class="round attach" id="attachBtn" title="Attach photos, video, PDF, Word or PowerPoint" aria-label="Attach files">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l9.2-9.2a3.7 3.7 0 015.2 5.2l-9.2 9.2a1.8 1.8 0 01-2.6-2.6l8.5-8.5"/></svg>
+          </button>
+          <input type="file" id="file" multiple hidden accept="image/*,video/*,.pdf,.docx,.pptx,.txt,.md,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+          <button type="button" class="chip" id="webChip" aria-pressed="false" title="Let Jeeves search the web for live info">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>Web
+          </button>
+          <button type="submit" class="round send" id="send" aria-label="Send" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+          </button>
+        </div>
+      </form>
+      <div class="hint">Jeeves runs on a home PC and can make mistakes. Check important info.</div>
+    </footer>
   </main>
 </div>
-<script>
-const $ = id => document.getElementById(id);
-let MAX_OUT = 8192;
-const MAX_BODY = 4.3 * 1024 * 1024;   // Vercel request limit is 4.5 MB
-async function api(url, opts) {
-  const r = await fetch(url, opts);
-  if (r.status === 401) { location.href = '/login.html'; throw new Error('Signed out'); }
-  return r;
-}
-let prevId = null;       // LM Studio keeps the conversation; we pass the last response_id
-let controller = null;
-let PLUGIN = 'mcp/web-search';
 
-const store = {
-  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch {} }
-};
-$('system').value = store.get('system', '');
-let mt = parseInt(store.get('maxTokens', '4096')); if (!(mt > 0 && mt <= 32768)) mt = 4096;
-$('maxTokens').value = mt;
-let tv = parseFloat(store.get('temp', '0.7')); if (!(tv >= 0 && tv <= 1)) tv = 0.7;
-$('temp').value = tv; $('tempVal').textContent = tv;
-$('web').checked = store.get('web', '1') === '1';
-$('reasoning').value = store.get('reasoning', '');
-['system','maxTokens','reasoning'].forEach(k => $(k).addEventListener('change', () => store.set(k, $(k).value)));
-$('web').addEventListener('change', () => store.set('web', $('web').checked ? '1' : '0'));
-$('system').addEventListener('change', () => { if (prevId) addError('System prompt changes apply from your next + New chat.'); });
-$('temp').addEventListener('input', () => { $('tempVal').textContent = $('temp').value; store.set('temp', $('temp').value); });
-$('model').addEventListener('change', () => { store.set('model', $('model').value); prevId = null; });
+<div class="drop" id="drop" hidden><div><span>📎</span>Drop to attach<small>Photos, videos, PDF, Word, PowerPoint</small></div></div>
+<div class="toasts" id="toasts"></div>
 
-function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-function inlineMd(t) {
-  return esc(t)
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/__([^_\n]+)__/g, '<b>$1</b>')
-    .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?!\w)/g, '$1<i>$2</i>');
-}
-function md(src) {
-  const lines = String(src).replace(/\r\n/g, '\n').split('\n');
-  const out = []; let i = 0;
-  const isList = l => /^\s*([-*+•]|\d+[.)])\s+/.test(l);
-  const isTableSep = l => /^\|?\s*:?-{2,}/.test((l || '').trim());
-  while (i < lines.length) {
-    const line = lines[i], t = line.trim();
-    if (!t) { i++; continue; }
-    if (t.startsWith('```')) {
-      const code = []; i++;
-      while (i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i++]);
-      i++; out.push('<pre><code>' + esc(code.join('\n')) + '</code></pre>'); continue;
-    }
-    let m = t.match(/^(#{1,6})\s+(.*)$/);
-    if (m) { const n = Math.min(4, m[1].length); out.push(`<h${n}>${inlineMd(m[2].replace(/#+\s*$/, ''))}</h${n}>`); i++; continue; }
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { out.push('<hr>'); i++; continue; }
-    if (t.startsWith('|') && isTableSep(lines[i + 1])) {
-      const rows = [];
-      while (i < lines.length && lines[i].trim().startsWith('|')) {
-        if (!/^\|?[\s:|-]+$/.test(lines[i].trim())) rows.push(lines[i].trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()));
-        i++;
-      }
-      out.push('<table>' + rows.map((r, ri) => '<tr>' + r.map(c => ri ? `<td>${inlineMd(c)}</td>` : `<th>${inlineMd(c)}</th>`).join('') + '</tr>').join('') + '</table>');
-      continue;
-    }
-    if (isList(line)) {
-      const stack = []; let html = '';
-      while (i < lines.length && (isList(lines[i]) || (lines[i].trim() && /^\s{2,}/.test(lines[i]) && stack.length))) {
-        const l = lines[i];
-        const lm = l.match(/^(\s*)([-*+•]|\d+[.)])\s+(.*)$/);
-        if (!lm) { html += ' ' + inlineMd(l.trim()); i++; continue; }
-        const ind = lm[1].replace(/\t/g, '    ').length, type = /\d/.test(lm[2]) ? 'ol' : 'ul';
-        while (stack.length && ind < stack[stack.length - 1].ind) { html += `</li></${stack.pop().type}>`; }
-        if (!stack.length || ind > stack[stack.length - 1].ind) { html += `<${type}>`; stack.push({ ind, type }); }
-        else html += '</li>';
-        html += '<li>' + inlineMd(lm[3]); i++;
-      }
-      while (stack.length) html += `</li></${stack.pop().type}>`;
-      out.push(html); continue;
-    }
-    const para = [t]; i++;
-    while (i < lines.length && lines[i].trim() && !isList(lines[i]) && !/^(#{1,6}\s|```|\||-{3,}$)/.test(lines[i].trim())) para.push(lines[i++].trim());
-    out.push('<p>' + para.map(inlineMd).join('<br>') + '</p>');
-  }
-  return out.join('');
-}
+<dialog id="settings">
+  <div class="dlg-head"><h3>Settings</h3><button class="icon-btn" data-close aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="dlg-body">
+    <div class="field" id="modelField" hidden>
+      <label for="model">Model</label>
+      <select id="model"></select>
+    </div>
+    <div class="field">
+      <label for="system">Custom instructions</label>
+      <textarea id="system" rows="3" placeholder="e.g. Answer briefly. I live in Bangalore. Use simple language."></textarea>
+      <div class="help">Applies from your next new chat. Today's date and time are added automatically.</div>
+    </div>
+    <div class="field">
+      <div class="lab">Thinking</div>
+      <div class="seg" id="reasoningSeg">
+        <button data-v="">Auto</button><button data-v="off">Off</button><button data-v="low">Low</button><button data-v="medium">Medium</button><button data-v="high">High</button>
+      </div>
+      <div class="help">Off is fastest. More thinking helps with tricky questions.</div>
+    </div>
+    <div class="field">
+      <div class="lab">Style</div>
+      <div class="seg" id="tempSeg">
+        <button data-v="0.3">Precise</button><button data-v="0.7">Balanced</button><button data-v="1">Creative</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="maxTokens">Max reply length <span id="maxTokVal" class="muted"></span></label>
+      <input type="range" id="maxTokens" min="512" max="8192" step="512">
+      <div class="help">In tokens (about ¾ of a word each). Includes thinking.</div>
+    </div>
+    <div class="field">
+      <label for="frames">Video frames to send</label>
+      <div class="seg" id="framesSeg"><button data-v="4">4</button><button data-v="8">8</button><button data-v="12">12</button><button data-v="16">16</button></div>
+      <div class="help">Videos are sent as still frames (no audio).</div>
+    </div>
+    <div class="field switch">
+      <span><b>Show thinking</b><br><span class="help">Show the model's reasoning while it works</span></span>
+      <input type="checkbox" id="showThink">
+    </div>
+    <div class="field switch">
+      <span><b>Enter to send</b><br><span class="help">Off: Enter adds a new line</span></span>
+      <input type="checkbox" id="enterSend">
+    </div>
+    <div class="field">
+      <div class="lab">Your data</div>
+      <button class="chip" id="clearChats" type="button">🗑 Delete all chats on this device</button>
+    </div>
+  </div>
+</dialog>
 
-function nowString() {
-  const d = new Date();
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return d.toLocaleString('en-US', { weekday:'long', year:'numeric', month:'long', day:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short' }) + ` (${tz})`;
-}
-function buildSystemPrompt(web) {
-  const base = $('system').value.trim() || 'You are a helpful assistant.';
-  let s = `${base}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.`;
-  if (web) s += `\nYou can search the web with tavily_search. Use it for anything current (news, weather, prices, scores, deals, recent events). Trust results that match today's date and ignore older ones. Give exact figures and times from the best source and name the source.`;
-  return s;
-}
-
-async function loadModels() {
-  const sel = $('model');
-  try {
-    const r = await api('/api/models');
-    if (!r.ok) { let m = await r.text(); try { m = JSON.parse(m).error; } catch {} throw new Error(m); }
-    const data = await r.json();
-    const ids = (data.data || []).map(m => m.id).filter(id => !/embed/i.test(id));
-    sel.innerHTML = ids.map(id => `<option>${esc(id)}</option>`).join('');
-    const saved = store.get('model', ''); if (ids.includes(saved)) sel.value = saved;
-    $('status').className = 'dot ok';
-    if (!ids.length) sel.innerHTML = '<option value="">(no models loaded)</option>';
-  } catch (e) {
-    $('status').className = 'dot bad';
-    sel.innerHTML = '<option value="">(unreachable)</option>';
-    addError('Could not reach the model: ' + e.message);
-  }
-}
-
-// ---------- Attachments ----------
-let attachments = [];   // {id, kind, name, thumb, items:[data_url], note, ready, error}
-let nextId = 1;
-const MAX_IMG = 1024, MAX_FRAME = 768;
-$('frames').value = store.get('frames', '8');
-$('frames').addEventListener('change', () => store.set('frames', $('frames').value));
-
-function drawScaled(src, w, h, max) {
-  const k = Math.min(1, max / Math.max(w, h));
-  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
-  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.85);
-}
-function loadImage(url) {
-  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Unsupported image format')); im.src = url; });
-}
-async function processImage(file) {
-  const url = URL.createObjectURL(file);
-  try { const im = await loadImage(url); const d = drawScaled(im, im.naturalWidth, im.naturalHeight, MAX_IMG); return { thumb: d, items: [d], note: '' }; }
-  finally { URL.revokeObjectURL(url); }
-}
-function fmtT(t) { const m = Math.floor(t / 60), s = (t % 60).toFixed(1); return `${m}:${s.padStart(4, '0')}`; }
-function once(el, ev) { return new Promise((res, rej) => { el.addEventListener(ev, res, { once: true }); el.addEventListener('error', () => rej(new Error("This browser can't decode the video (try H.264 / MP4)")), { once: true }); }); }
-async function processVideo(file, n, onProgress) {
-  const url = URL.createObjectURL(file);
-  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
-  try {
-    await once(v, 'loadeddata');
-    const dur = v.duration;
-    if (!isFinite(dur) || dur <= 0 || !v.videoWidth) throw new Error("Couldn't read the video");
-    const items = [], stamps = [];
-    for (let i = 0; i < n; i++) {
-      const t = Math.min(dur - 0.05, dur * (i + 0.5) / n);
-      v.currentTime = t; await once(v, 'seeked');
-      items.push(drawScaled(v, v.videoWidth, v.videoHeight, MAX_FRAME)); stamps.push(fmtT(t));
-      onProgress && onProgress(i + 1, n);
-    }
-    return { thumb: items[0], items, note: `Video "${file.name}" (${fmtT(dur)} long): ${n} frames in order, taken at ${stamps.join(', ')}.`, dur };
-  } finally { URL.revokeObjectURL(url); }
-}
-const DOC_EXT = ['pdf', 'docx', 'pptx', 'txt', 'md', 'csv', 'doc', 'ppt'];
-const DOC_ICON = { pdf: '📕', docx: '📘', doc: '📘', pptx: '📙', ppt: '📙' };
-function extOf(name) { const i = name.lastIndexOf('.'); return i >= 0 ? name.slice(i + 1).toLowerCase() : ''; }
-async function processDoc(file) {
-  if (file.size > MAX_BODY) throw new Error(`Too large (${(file.size / 1048576).toFixed(1)} MB). Limit is about 4.3 MB.`);
-  const r = await api('/api/extract?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
-  let j; try { j = await r.json(); } catch { throw new Error('Could not read file'); }
-  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
-  const tokens = Math.round(j.text.length / 4);
-  let sub = j.count ? `${j.count} ${j.unit}` : (j.chars < 1000 ? `${j.chars} chars` : `${Math.round(j.chars / 1000)}k chars`);
-  sub += ` · ~${tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'k' : tokens} tokens`;
-  if (j.truncated) sub += ' · truncated';
-  return { items: [], text: j.text, sub, truncated: j.truncated };
-}
-function renderTray() {
-  $('tray').innerHTML = attachments.map(a => a.kind === 'doc' ? `
-    <div class="chip doc ${a.error ? 'bad' : ''}" title="${esc(a.error || a.name)}">
-      <div class="ico">${DOC_ICON[extOf(a.name)] || '📄'}</div>
-      <div class="nm">${esc(a.name)}</div>
-      ${a.ready ? `<div class="sub">${esc(a.sub)}</div>` : ''}
-      ${!a.ready && !a.error ? `<div class="busy">Reading…</div>` : ''}
-      ${a.error ? `<div class="sub err">${esc(a.error)}</div>` : ''}
-      <button type="button" class="x" data-id="${a.id}">✕</button>
-    </div>` : `
-    <div class="chip ${a.error ? 'bad' : ''}" title="${esc(a.error || a.name)}">
-      ${a.thumb ? `<img src="${a.thumb}">` : ''}
-      ${a.kind === 'video' && a.ready ? `<span class="tag">🎬 ${a.items.length} frames</span>` : ''}
-      ${!a.ready && !a.error ? `<div class="busy">${esc(a.progress || 'Processing…')}</div>` : ''}
-      ${a.error ? `<div class="busy err">${esc(a.error)}</div>` : ''}
-      <button type="button" class="x" data-id="${a.id}">✕</button>
-    </div>`).join('');
-}
-$('tray').addEventListener('click', e => {
-  const id = e.target.dataset && e.target.dataset.id; if (!id) return;
-  attachments = attachments.filter(a => String(a.id) !== id); renderTray();
-});
-async function addFiles(files) {
-  for (const f of files) {
-    const kind = DOC_EXT.includes(extOf(f.name)) ? 'doc'
-      : f.type.startsWith('video/') ? 'video' : f.type.startsWith('image/') ? 'image' : null;
-    if (!kind) continue;
-    const a = { id: nextId++, kind, name: f.name, ready: false };
-    attachments.push(a); renderTray();
-    try {
-      const r = kind === 'doc' ? await processDoc(f)
-        : kind === 'image' ? await processImage(f)
-        : await processVideo(f, parseInt($('frames').value) || 8, (i, n) => { a.progress = `Frame ${i}/${n}`; renderTray(); });
-      Object.assign(a, r, { ready: true });
-    } catch (err) { a.error = err.message; }
-    renderTray();
-  }
-}
-$('attachBtn').addEventListener('click', () => $('file').click());
-$('file').addEventListener('change', () => { addFiles([...$('file').files]); $('file').value = ''; });
-$('input').addEventListener('paste', e => {
-  const files = [...(e.clipboardData && e.clipboardData.files || [])];
-  if (files.length) { e.preventDefault(); addFiles(files); }
-});
-const mainEl = document.querySelector('main');
-['dragenter', 'dragover'].forEach(t => mainEl.addEventListener(t, e => { e.preventDefault(); mainEl.classList.add('drag'); }));
-['dragleave', 'drop'].forEach(t => mainEl.addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || e.target === mainEl) mainEl.classList.remove('drag'); }));
-mainEl.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
-
-// ---------- Export (PDF / Word / Markdown / Copy) ----------
-const CHATTER_END = /^(let me know|feel free|i hope|hope this|would you like|if you('d| would| want| need| have)|happy to|good luck|these (changes|edits)|i('ve| have) (made|kept|updated|formatted)|note:)/i;
-function trimChatter(text) {
-  let lines = text.replace(/\r\n/g, '\n').split('\n');
-  const h = lines.findIndex(l => /^#{1,6}\s/.test(l.trim()));
-  if (h > 0) {
-    const pre = lines.slice(0, h).join('\n').trim();
-    if (pre.length < 240 && !/^\s*([-*+|]|\d+[.)])\s/m.test(pre)) lines = lines.slice(h);
-  }
-  let paras = lines.join('\n').trim().split(/\n\s*\n/);
-  while (paras.length > 1) {
-    const last = paras[paras.length - 1].trim();
-    if ((/^(-{3,}|\*{3,})$/.test(last)) || (last.length < 400 && CHATTER_END.test(last.replace(/^[*_>\s]+/, '')))) paras.pop();
-    else break;
-  }
-  return paras.join('\n\n').trim();
-}
-function docName(text) {
-  const h = text.match(/^#{1,6}\s+(.+)$/m);
-  const base = (h ? h[1] : 'LM Studio reply ' + new Date().toISOString().slice(0, 10)).replace(/[*_`#]/g, '').trim();
-  return base.replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'reply';
-}
-function download(blob, filename) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-}
-function flash(btn, label) { const o = btn.textContent; btn.textContent = label; btn.classList.add('ok'); setTimeout(() => { btn.textContent = o; btn.classList.remove('ok'); }, 1600); }
-function exportPdf(text) {
-  const body = md(text), title = docName(text);
-  const w = window.open('', '_blank');
-  if (!w) { addError('Pop-up blocked: allow pop-ups for this site to export PDF.'); return; }
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
-    @page { size: letter; margin: 0.6in 0.7in; }
-    body { font: 10.5pt/1.45 -apple-system, "Helvetica Neue", Calibri, Arial, sans-serif; color:#111; max-width: 7.2in; margin: 24px auto; }
-    h1 { font-size: 20pt; margin: 0 0 4pt; color:#111; } h2 { font-size: 13pt; color:#1f3a5f; border-bottom: 1px solid #c9ced6; padding-bottom: 2pt; margin: 14pt 0 5pt; }
-    h3 { font-size: 11pt; margin: 10pt 0 3pt; color:#1f2937; } h4 { font-size: 10.5pt; margin: 8pt 0 2pt; }
-    p { margin: 3pt 0 6pt; } ul, ol { margin: 2pt 0 6pt; padding-left: 18pt; } li { margin: 1.5pt 0; }
-    hr { border:0; border-top: 1px solid #c9ced6; margin: 8pt 0; }
-    table { border-collapse: collapse; width: 100%; margin: 6pt 0; font-size: 10pt; } th, td { border: 1px solid #c9ced6; padding: 3pt 6pt; text-align:left; vertical-align: top; } th { background:#f1f3f6; }
-    a { color:#1f3a5f; text-decoration:none; } code { font-family: Menlo, Consolas, monospace; font-size: 9.5pt; } pre { background:#f5f6f8; padding:6pt; white-space: pre-wrap; }
-    h1, h2, h3, h4 { break-after: avoid; } li, tr { break-inside: avoid; }
-    .bar { position: sticky; top: 0; background:#fffbe6; border:1px solid #f0d78c; padding:8px 12px; border-radius:8px; margin-bottom:18px; font-size:13px; display:flex; gap:12px; align-items:center; }
-    .bar button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid #333; background:#111; color:#fff; cursor:pointer; }
-    @media print { .bar { display:none; } body { margin: 0; max-width: none; } }
-  </style></head><body><div class="bar"><button onclick="window.print()">Save as PDF</button><span>In the print dialog choose <b>Destination → Save as PDF</b>. Untick <b>Headers and footers</b> under More settings for a clean page.</span></div>${body}
-  <script>window.onload = () => setTimeout(() => window.print(), 300);<\/script></body></html>`);
-  w.document.close();
-}
-async function exportDocx(text, btn) {
-  btn.textContent = 'Building…';
-  try {
-    const r = await api('/api/export-docx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markdown: text }) });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status));
-    download(await r.blob(), docName(text) + '.docx'); flash(btn, '✓ Saved');
-  } catch (e) { btn.textContent = '⬇ Word'; addError(e.message); }
-}
-function addActions(ui, getText) {
-  const bar = document.createElement('div'); bar.className = 'actions';
-  bar.innerHTML = '<button data-a="pdf" title="Opens a print-ready page; choose Save as PDF">⬇ PDF</button><button data-a="docx">⬇ Word</button><button data-a="md">⬇ Markdown</button><button data-a="copy">⧉ Copy</button>';
-  bar.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return;
-    const raw = getText(); if (!raw) return;
-    const text = trimChatter(raw);
-    if (b.dataset.a === 'pdf') exportPdf(text);
-    else if (b.dataset.a === 'docx') exportDocx(text, b);
-    else if (b.dataset.a === 'md') { download(new Blob([text + '\n'], { type: 'text/markdown' }), docName(text) + '.md'); flash(b, '✓ Saved'); }
-    else if (b.dataset.a === 'copy') { try { await navigator.clipboard.writeText(raw); flash(b, '✓ Copied'); } catch { addError('Clipboard blocked by the browser.'); } }
-  });
-  ui.meta.after(bar);
-}
-
-function clearEmpty() { const e = document.querySelector('#log .empty'); if (e) e.remove(); }
-function scroll() { const l = $('log'); l.scrollTop = l.scrollHeight; }
-function addUser(text, atts = []) {
-  clearEmpty();
-  const d = document.createElement('div'); d.className = 'msg user';
-  const docs = atts.filter(a => a.kind === 'doc');
-  const media = atts.filter(a => a.kind !== 'doc');
-  const docHtml = docs.length ? `<div class="thumbs">${docs.map(a => `<div class="docchip">${DOC_ICON[extOf(a.name)] || '📄'} <div><div>${esc(a.name)}</div><div class="sub">${esc(a.sub)}</div></div></div>`).join('')}</div>` : '';
-  const thumbs = docHtml + (media.length ? `<div class="thumbs">${media.map(a => a.kind === 'video'
-      ? `<div class="v"><img src="${a.thumb}"><span>🎬 ${a.items.length} frames</span></div>`
-      : `<img src="${a.thumb}">`).join('')}</div>` : '');
-  d.innerHTML = `<div style="max-width:85%">${thumbs}${text ? `<div class="bubble" style="max-width:100%;margin-left:auto;width:fit-content">${md(text)}</div>` : ''}</div>`;
-  $('log').appendChild(d); scroll();
-}
-function addAssistant() {
-  clearEmpty();
-  const d = document.createElement('div'); d.className = 'msg assistant';
-  d.innerHTML = `<div class="bubble"><div class="status">Waiting…</div><details class="think" hidden><summary>Thinking…</summary><div></div></details><div class="tools"></div><div class="content"></div><div class="meta"></div></div>`;
-  $('log').appendChild(d); scroll();
-  return { status: d.querySelector('.status'), think: d.querySelector('.think'), thinkBody: d.querySelector('.think > div'),
-           tools: d.querySelector('.tools'), content: d.querySelector('.content'), meta: d.querySelector('.meta') };
-}
-function addError(text) {
-  clearEmpty();
-  const d = document.createElement('div'); d.className = 'msg assistant';
-  d.innerHTML = `<div class="bubble err">${esc(text)}</div>`;
-  $('log').appendChild(d); scroll();
-}
-function setBusy(b) {
-  const s = $('send');
-  s.textContent = b ? 'Stop' : 'Send'; s.className = b ? 'stop' : ''; s.type = b ? 'button' : 'submit';
-}
-
-// Pull titles/urls out of Tavily's nested JSON output (best effort).
-function parseSources(output) {
-  try {
-    let o = typeof output === 'string' ? JSON.parse(output) : output;
-    if (Array.isArray(o)) o = o.map(x => x && x.text ? x.text : '').join('');
-    if (typeof o === 'string') o = JSON.parse(o);
-    return (o.results || []).map(r => ({ title: r.title || r.url, url: r.url }));
-  } catch { return []; }
-}
-function queryOf(args) { if (!args) return ''; if (typeof args === 'string') { try { args = JSON.parse(args); } catch { return args; } } return args.query || JSON.stringify(args); }
-
-async function send(text, atts = []) {
-  const model = $('model').value;
-  if (!model) { addError('No model selected.'); return; }
-  const web = $('web').checked;
-  addUser(text, atts);
-  const ui = addAssistant();
-
-  let input = text;
-  if (atts.length) {
-    const notes = [];
-    let imgN = 0;
-    const docs = atts.filter(a => a.kind === 'doc');
-    atts.forEach(a => { if (a.kind === 'video') notes.push(a.note); else if (a.kind === 'image') imgN++; });
-    if (imgN) notes.unshift(`${imgN} photo${imgN > 1 ? 's' : ''} attached.`);
-    const fallback = docs.length && docs.length === atts.length ? 'Summarize the attached document' + (docs.length > 1 ? 's.' : '.') : 'Describe what you see.';
-    let prompt = text || fallback;
-    if (notes.length) prompt += '\n\n[Attachments: ' + notes.join(' ') + ']';
-    docs.forEach(d => {
-      prompt += `\n\n===== Attached document: ${d.name} (${d.sub}) =====\n${d.text}` +
-        (d.truncated ? '\n[... document truncated to fit the context window ...]' : '') + `\n===== End of ${d.name} =====`;
-    });
-    input = [{ type: 'text', content: prompt }];
-    atts.forEach(a => a.items.forEach(u => input.push({ type: 'image', data_url: u })));
-    if (input.length === 1) input = input[0].content;  // text-only: send a plain string
-  }
-  // Some chat templates (e.g. Qwen) only allow ONE system message, at the very start.
-  // So: send system_prompt on the first turn only; on follow-ups, put the fresh date in the user text.
-  if (prevId) {
-    const stamp = `[Current date and time: ${nowString()}]`;
-    if (typeof input === 'string') input = stamp + '\n' + input;
-    else input[0].content = stamp + '\n' + input[0].content;
-  }
-  let maxOut = parseInt($('maxTokens').value) || 4096;
-  if (maxOut > MAX_OUT || maxOut < 1) { maxOut = 4096; $('maxTokens').value = 4096; store.set('maxTokens', '4096'); }
-  const body = { model, input, stream: true,
-    temperature: parseFloat($('temp').value), max_output_tokens: maxOut };
-  if (!prevId) body.system_prompt = buildSystemPrompt(web);
-  if (web) body.web = true;
-  if ($('reasoning').value) body.reasoning = $('reasoning').value;
-  if (prevId) body.previous_response_id = prevId;
-
-  const payload = JSON.stringify(body);
-  if (payload.length > MAX_BODY) {
-    ui.status.remove();
-    ui.content.innerHTML = `<span class="err">This message is ${(payload.length / 1048576).toFixed(1)} MB with attachments; the limit is about 4.3 MB. Remove a photo, use fewer video frames, or attach a smaller document.</span>`;
-    return;
-  }
-  controller = new AbortController(); setBusy(true);
-  let answer = '', reasoning = '', t0 = performance.now(), stats = null, stopped = false, currentTool = null, searches = 0;
-  try {
-    const r = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: payload, signal: controller.signal });
-    if (!r.ok) {
-      let msg = await r.text();
-      try { msg = JSON.parse(msg).error.message; } catch {}
-      if (atts.length && /image|vision|multimodal/i.test(msg)) msg += ' — this model may not support images; pick a vision model (eye icon in LM Studio).';
-      throw new Error('HTTP ' + r.status + ': ' + msg);
-    }
-    const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
-    while (true) {
-      const { value, done } = await reader.read(); if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split('\n'); buf = lines.pop();
-      for (const line of lines) {
-        if (!line.startsWith('data:')) continue;
-        let ev; try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
-        switch (ev.type) {
-          case 'model_load.start': ui.status.textContent = 'Loading model…'; break;
-          case 'model_load.progress': ui.status.textContent = `Loading model… ${Math.round((ev.progress||0)*100)}%`; break;
-          case 'prompt_processing.start': ui.status.textContent = 'Reading prompt…'; break;
-          case 'reasoning.start': ui.status.textContent = 'Thinking…'; break;
-          case 'reasoning.delta':
-            reasoning += ev.content || '';
-            if ($('showThink').checked) { ui.think.hidden = false; ui.thinkBody.textContent = reasoning; }
-            break;
-          case 'tool_call.start': {
-            ui.status.textContent = '🔍 Searching the web…';
-            currentTool = document.createElement('details'); currentTool.className = 'tool';
-            currentTool.innerHTML = `<summary>🔍 Searching…</summary>`;
-            ui.tools.appendChild(currentTool); break;
-          }
-          case 'tool_call.arguments':
-            if (currentTool) currentTool.querySelector('summary').textContent = `🔍 Searching “${queryOf(ev.arguments)}”…`;
-            break;
-          case 'tool_call.success': {
-            searches++;
-            if (!currentTool) { currentTool = document.createElement('details'); currentTool.className = 'tool'; ui.tools.appendChild(currentTool); }
-            const src = parseSources(ev.output);
-            currentTool.innerHTML = `<summary>✓ Searched “${esc(queryOf(ev.arguments))}” · ${src.length} sources</summary>` +
-              (src.length ? '<ul>' + src.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a></li>`).join('') + '</ul>' : '');
-            currentTool = null; ui.status.textContent = 'Reading results…'; break;
-          }
-          case 'tool_call.failure': {
-            if (!currentTool) { currentTool = document.createElement('details'); ui.tools.appendChild(currentTool); }
-            currentTool.className = 'tool fail';
-            currentTool.innerHTML = `<summary class="err">✗ Search failed: ${esc(ev.reason || 'unknown')}</summary>`;
-            currentTool = null; break;
-          }
-          case 'message.start': ui.status.textContent = 'Writing…'; break;
-          case 'message.delta':
-            answer += ev.content || ''; ui.content.innerHTML = md(answer); break;
-          case 'error':
-            throw new Error((ev.error && ev.error.message) || 'Unknown error');
-          case 'chat.end':
-            stats = ev.result && ev.result.stats;
-            if (ev.result && ev.result.response_id) prevId = ev.result.response_id;
-            break;
-        }
-        scroll();
-      }
-    }
-  } catch (e) {
-    if (e.name === 'AbortError') stopped = true;
-    else ui.content.innerHTML = (answer ? md(answer) + '<br>' : '') + `<span class="err">${esc(e.message)}</span>`;
-  }
-  ui.status.remove();
-  if (reasoning) ui.think.querySelector('summary').textContent = 'Reasoning';
-  if (!answer && !ui.content.innerHTML) ui.content.innerHTML = '<span class="err">(no answer — try raising Max output tokens)</span>';
-  const secs = ((performance.now() - t0) / 1000).toFixed(1);
-  const bits = [model, secs + 's'];
-  if (web) bits.push(searches ? `🌐 ${searches} search${searches > 1 ? 'es' : ''}` : '🌐 no search');
-  if (stats && stats.tokens_per_second) bits.push(Math.round(stats.tokens_per_second) + ' tok/s');
-  if (stopped) bits.push('stopped');
-  ui.meta.textContent = bits.join(' · ');
-  if (answer.trim()) addActions(ui, () => answer);
-  setBusy(false); controller = null;
-}
-
-$('form').addEventListener('submit', e => {
-  e.preventDefault();
-  const t = $('input').value.trim();
-  if (controller) return;
-  if (attachments.some(a => !a.ready && !a.error)) { return; }  // still processing
-  const atts = attachments.filter(a => a.ready);
-  if (!t && !atts.length) return;
-  attachments = []; renderTray();
-  $('input').value = ''; autosize(); send(t, atts);
-});
-$('send').addEventListener('click', () => { if (controller) controller.abort(); });
-$('input').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); }
-});
-function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; }
-$('input').addEventListener('input', autosize);
-$('newChat').addEventListener('click', () => {
-  if (controller) controller.abort();
-  prevId = null; $('log').innerHTML = '<div class="empty">New chat. Say hello.</div>'; $('input').focus();
-});
-$('refresh').addEventListener('click', loadModels);
-api('/api/me').then(r => r.json()).then(i => {
-  $('who').textContent = i.user; if (i.isAdmin) $('analyticsLink').style.display = 'block'; if (i.plugin) { PLUGIN = i.plugin; $('pluginName').textContent = 'Live info from the web'; }
-  if (i.maxOutputTokens) { MAX_OUT = i.maxOutputTokens; $('maxTokens').max = MAX_OUT; if (+$('maxTokens').value > MAX_OUT) $('maxTokens').value = MAX_OUT; }
-  loadModels(); $('input').focus();
-}).catch(() => {});
-$('logout').addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/login.html'; });
-</script>
+<script src="/app.js" defer></script>
 </body>
 </html>

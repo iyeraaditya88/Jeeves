@@ -17,7 +17,7 @@ Friend ──login──► Vercel (this repo) ──Bearer LMS_TOKEN──► h
 
 | Path | What it is |
 |---|---|
-| `public/index.html` | Chat UI |
+| `public/index.html`, `app.js`, `app.css` | Chat UI (responsive, light/dark, chat history on-device, installable) |
 | `public/login.html` | Sign-in page |
 | `api/login.js`, `api/logout.js`, `api/me.js` | Session handling (signed HttpOnly cookie) |
 | `api/models.js` | Lists allowed models |
