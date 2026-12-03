@@ -38,6 +38,8 @@
   @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
   .foot { margin-top: 18px; text-align: center; color: var(--faint); font-size: 12.5px; }
   .spin { border-color: color-mix(in srgb, var(--on-accent) 35%, transparent); border-top-color: var(--on-accent); }
+  .invite { display: flex; gap: 10px; align-items: flex-start; text-align: left; margin: 0 0 18px; padding: 11px 13px; border-radius: 12px; background: rgba(232, 184, 74, .12); border: 1px solid rgba(232, 184, 74, .35); font-size: 13.5px; line-height: 1.5; }
+  .invite b { font-weight: 600; }
 </style>
 </head>
 <body>
@@ -45,7 +47,8 @@
   <form class="card" id="f" novalidate>
     <div class="big"><img src="/icon.svg" alt=""></div>
     <h1>Welcome to Alfred</h1>
-    <p class="sub">A private AI assistant. Sign in with the login you were given.</p>
+    <p class="sub">Your friendly private AI assistant.</p>
+    <div class="invite"><span aria-hidden="true">🛎️</span><span><b>Invite only.</b> Alfred is shared with a small circle of friends and family. If you got a login, welcome in! If not, ask the friend who sent you here for an invite.</span></div>
     <label for="u">Username</label>
     <div class="in"><input id="u" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
     <label for="pw">Password</label>
@@ -57,7 +60,7 @@
     </div>
     <button class="go" id="b" type="submit">Sign in</button>
     <div class="err" id="e" role="alert"></div>
-    <div class="foot">Forgot your password? Ask the person who invited you.</div>
+    <div class="foot">Forgot your password? Just ask the person who invited you.</div>
   </form>
 </div>
 <script>
