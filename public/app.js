@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const APP_VERSION = '2026.12.03-voice4';
+const APP_VERSION = '2026.12.03-voice5';
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
 const MAX_IMG = 1024, MAX_FRAME = 768, THUMB = 200;
 const ICON = {
@@ -1267,11 +1267,17 @@ function micState(state) {   // 'off' | 'listen' | 'wait' (Alfred thinking/speak
   b.title = { off: 'Talk to Alfred', listen: 'Listening… tap to send (or to stop if you haven’t spoken)', wait: 'Tap to interrupt and talk', ready: 'Tap to talk' }[state];
   vdbg({ state });
 }
+let SPEECH_GEN = 0;
+function stopSpeech() { SPEECH_GEN++; try { speechSynthesis.cancel(); } catch {} }   // an intentional stop: no retries after it
 function stopVoice() { endVoice(); }
+function unlockAudio() {   // iPhone only plays speech that was first started inside a tap
+  try { const u = new SpeechSynthesisUtterance('.'); u.volume = 0; u.rate = 2; (window.__utts ||= []).push(u); speechSynthesis.speak(u); } catch {}
+  try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) { V.ac ||= new AC(); const b = V.ac.createBuffer(1, 1, 22050), src = V.ac.createBufferSource(); src.buffer = b; src.connect(V.ac.destination); src.start(0); V.ac.resume?.(); } } catch {}
+}
 function sendForm() { const f = $('form'); if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); }
 function dropRec() { const r = V.rec; V.rec = null; clearInterval(V.silence); clearTimeout(V.watchdog); clearTimeout(V.startT); if (r) { r.onstart = r.onend = r.onresult = r.onerror = null; try { r.abort(); } catch {} } }
 function endVoice(msg) {
-  V.on = false; V.narr = null; dropRec(); try { speechSynthesis.cancel(); } catch {}
+  V.on = false; V.pendingSpeech = null; V.narr = null; dropRec(); stopSpeech();
   micState('off'); if (msg) toast(msg, '', 2200);
 }
 function readyToTalk() {
@@ -1314,7 +1320,7 @@ function listen(fromTap = false, narration = null) {
     if (V.narr) {
       let tail = ''; for (let i = from; i < e.results.length; i++) tail += e.results[i][0].transcript;
       if (isEcho(tail)) { if (e.results[e.results.length - 1]?.isFinal) from = e.results.length; vdbg({ n }); return; }
-      V.narr = null; try { speechSynthesis.cancel(); } catch {} micState('listen');
+      V.narr = null; stopSpeech(); micState('listen');
     }
     let txt = ''; for (let i = from; i < e.results.length; i++) txt += e.results[i][0].transcript;
     const norm = words(txt).join(' ');
@@ -1385,24 +1391,50 @@ const speakable = t => t.replace(/\p{Extended_Pictographic}️?/gu, '').replace(
 function chunks(text) {
   return (text.match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [text]).reduce((a, p) => { if (a.length && (a[a.length - 1] + p).length < 220) a[a.length - 1] += p; else a.push(p); return a; }, []).filter(p => p.trim());
 }
-function speakText(text, done) {
-  const synth = window.speechSynthesis; let fired = false;
-  const end = () => { if (fired) return; fired = true; clearInterval(poll); clearTimeout(cap); done?.(); };
+function speakText(text, done, opts = {}) {
+  const synth = window.speechSynthesis; let fired = false, started = false, tries = 0, poll = 0, cap = 0, check = 0;
+  const gen = SPEECH_GEN, stale = () => gen !== SPEECH_GEN;
+  const end = () => { if (fired) return; fired = true; clearInterval(poll); clearTimeout(cap); clearTimeout(check); if (!stale()) done?.(); };
   text = speakable(text);
   if (!synth || !text.trim()) { done?.(); return; }
-  synth.cancel();
-  const parts = chunks(text); let left = parts.length;
-  parts.forEach(p => { const u = utter(p.trim()); u.onend = u.onerror = () => { if (--left === 0) end(); }; synth.speak(u); });
-  let quiet = 0;
-  const poll = setInterval(() => { if (!synth.speaking && !synth.pending) { if (++quiet >= 2) end(); } else quiet = 0; }, 400);
-  const cap = setTimeout(end, 2500 + text.length * 75);
+  const parts = chunks(text);
+  window.__utts = [];   // keep references: iPhone Safari drops callbacks for garbage-collected utterances
+  const run = (useVoice) => {
+    tries++; let left = parts.length;
+    parts.forEach(p => {
+      const u = utter(p.trim()); if (!useVoice) { u.voice = null; u.lang = navigator.language || 'en-US'; }
+      u.onstart = () => { started = true; };
+      u.onend = () => { started = true; if (--left === 0) end(); };
+      u.onerror = () => { if (--left === 0 && started) end(); };
+      window.__utts.push(u); synth.speak(u);
+    });
+    // did it actually start? iPhone sometimes ignores speech silently
+    clearTimeout(check);
+    check = setTimeout(() => {
+      if (stale()) { fired = true; clearInterval(poll); clearTimeout(cap); return; }   // you interrupted: don't retry
+      if (started || synth.speaking || fired) { started = true; return; }
+      if (tries === 1) { try { synth.cancel(); } catch {} setTimeout(() => run(false), isIOS ? 300 : 50); return; }   // retry with the default voice
+      clearInterval(poll); clearTimeout(cap); fired = true; opts.onBlocked ? opts.onBlocked(text) : done?.();
+    }, 1600);
+  };
+  const go = () => {
+    if (stale()) return;
+    run(true);
+    let quiet = 0;
+    poll = setInterval(() => { if (!started) return; if (!synth.speaking && !synth.pending) { if (++quiet >= 2) end(); } else quiet = 0; }, 400);
+    cap = setTimeout(end, 4000 + text.length * 75);
+  };
+  // iPhone: speaking right after cancel() is silently dropped, and the audio needs a moment to leave "recording" mode
+  if (synth.speaking || synth.pending) { try { synth.cancel(); } catch {} setTimeout(go, isIOS ? 350 : 60); }
+  else if (isIOS && !opts.now) setTimeout(go, 400);
+  else go();
 }
 function speak(m, btn) {   // the "Listen" button on a reply
   const synth = window.speechSynthesis;
   const reset = () => document.querySelectorAll('[data-act=speak] .lbl').forEach(l => l.textContent = 'Listen');
-  if (S.speaking === m.id) { synth.cancel(); S.speaking = null; reset(); return; }
+  if (S.speaking === m.id) { stopSpeech(); S.speaking = null; reset(); return; }
   reset(); S.speaking = m.id; btn.querySelector('.lbl').textContent = 'Stop';
-  speakText(plainText(m.text), () => { if (S.speaking === m.id) { S.speaking = null; reset(); } });
+  speakText(plainText(m.text), () => { if (S.speaking === m.id) { S.speaking = null; reset(); } }, { now: true });
 }
 
 // called when a reply finishes
@@ -1416,7 +1448,7 @@ function voiceAfterReply(bm) {
   if (P.voiceSpeak && !bm.error && bm.text) {
     micState('wait');
     const text = plainText(bm.text);
-    speakText(text, resume);
+    speakText(text, resume, { onBlocked: t => { V.pendingSpeech = t; dropRec(); micState('ready'); toast('Tap 🎤 to hear the reply', '', 3000); } });
     // talk over Alfred to interrupt (desktop/Android; iPhone can't listen while speaking, so tap 🎤 there)
     if (!isIOS) setTimeout(() => { if (V.on && V.state === 'wait' && speechSynthesis.speaking) listen(false, text); }, 400);
   } else resume();
@@ -1430,14 +1462,20 @@ function voiceAfterReply(bm) {
       if (t && t !== V.base.trim()) { dropRec(); V.misses = 0; micState('wait'); V.dbg.sent = (V.dbg.sent || 0) + 1; sendForm(); return; }   // tap = "send it"
       endVoice(); if (t) saveDraft(); return;
     }
+    if (V.on && V.state === 'ready' && V.pendingSpeech) {   // the phone needed a tap to play audio
+      const t = V.pendingSpeech; V.pendingSpeech = null; micState('wait');
+      speakText(t, () => { if (V.on && V.state === 'wait') setTimeout(() => V.on && V.state === 'wait' && listen(false), 600); }, { now: true });
+      return;
+    }
     if (V.on && (V.state === 'wait' || V.state === 'ready')) {
+      V.pendingSpeech = null;
       if (S.controller) { toast('Alfred is still answering. Tap again when he’s done, or press Stop.'); return; }
-      try { speechSynthesis.cancel(); } catch {}
+      stopSpeech();
       V.misses = 0; listen(true); return;
     }
     if (S.controller) { toast('Wait for Alfred to finish first'); return; }
     V.on = true; V.misses = 0; V.hinted = false;
-    try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}   // unlocks speech on iPhone during the tap
+    unlockAudio();
     listen(true);
   });
 })();
@@ -1450,7 +1488,7 @@ function renderVoicePicker() {
 }
 try { speechSynthesis.addEventListener?.('voiceschanged', renderVoicePicker); } catch {}
 $('voicePick')?.addEventListener('change', e => { P.voiceName = e.target.value; saveP('voiceName'); });
-$('voicePreview')?.addEventListener('click', () => speakText('Hello! I’m Alfred. This is how I’ll sound when I read my answers to you.'));
+$('voicePreview')?.addEventListener('click', () => speakText('Hello! I’m Alfred. This is how I’ll sound when I read my answers to you.', null, { now: true }));
 $('voiceDebugOn')?.addEventListener('change', e => { P.voiceDebug = e.target.checked; saveP('voiceDebug'); vdbg({}); });
 
 /* ================= "PC is asleep" mode =================
