@@ -15,11 +15,11 @@
       "maxDuration": 60,
       "memory": 1024
     },
-    "api/**/*.js": {
-      "maxDuration": 30
-    },
     "api/v1/chat/completions.js": {
       "maxDuration": 300
+    },
+    "api/**/*.js": {
+      "maxDuration": 30
     }
   },
   "headers": [
