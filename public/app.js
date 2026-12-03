@@ -205,7 +205,7 @@ function userEl(m) {
     ${media.length ? `<div class="u-atts">${media.map(a => a.thumb ? `<div class="${a.kind === 'video' ? 'vid' : ''}"><img src="${a.thumb}" alt="${esc(a.name)}" data-full="${a.kind === 'image' ? 'thumb' : ''}">${a.kind === 'video' ? `<span>🎬 ${a.frames} frames</span>` : ''}</div>` : `<div class="doc-chip"><span class="ic">${a.kind === 'video' ? '🎬' : '🖼'}</span><div><div class="nm">${esc(a.name)}</div></div></div>`).join('')}</div>` : ''}
     ${docs.length ? `<div class="u-atts">${docs.map(a => `<div class="doc-chip"><span class="ic">${docIcon(a.name)}</span><div style="min-width:0"><div class="nm">${esc(a.name)}</div><div class="sub">${esc(a.sub || '')}</div></div></div>`).join('')}</div>` : ''}
     ${m.text ? `<div class="bubble">${esc(m.text)}</div>` : ''}
-    ${m.queued ? `<div class="q-badge">⏳ Waiting for Alfred to wake up · <button type="button" data-act="unqueue">Cancel</button></div>` : ''}
+    ${m.queued ? `<div class="q-badge">⏳ Waiting for Alfred to wake up · ${S.queued.has(m.id) ? '' : '<button type="button" data-act="sendnow">Send now</button> · '}<button type="button" data-act="unqueue">Cancel</button></div>` : ''}
     <div class="u-actions">
       <button class="act" data-act="copy-user" aria-label="Copy message">${ICON.copy}</button>
       <button class="act" data-act="edit" aria-label="Edit message" title="Edit">${ICON.edit}</button>
@@ -733,6 +733,7 @@ $('thread').addEventListener('click', async e => {
       try { await navigator.share({ title: c.title, text }); } catch (err) { if (err.name !== 'AbortError') copyText(text, null); }
       break;
     }
+    case 'sendnow': if (S.asleep) { toast('Alfred is still asleep. Try again when the banner is gone.'); break; } sendQueuedIn(c, true); break;
     case 'unqueue': {
       c.messages.splice(idx, 1); S.queued.delete(m.id); msgEl.remove();
       if (!input.value.trim() && m.text) { input.value = m.text; autosize(); updateSend(); saveDraft(); }
@@ -1288,9 +1289,10 @@ function wakeUp() {
   toast(waiting ? 'Alfred is awake ☕ Sending your message…' : 'Alfred is awake ☕', 'ok', 2500);
   renderChatList(); if (waiting) sendQueuedIn(c);
 }
-function sendQueuedIn(c) {
+function sendQueuedIn(c, manual = false) {
   if (!c || S.controller || S.asleep) return;
   const um = c.messages.at(-1); if (!um || um.role !== 'user' || !um.queued) return;
+  if (!manual && !S.queued.has(um.id)) return;   // only the device that queued it sends automatically (avoids double sends across synced devices)
   const saved = S.queued.get(um.id) || S.inputs.get(um.id) || (um.text ? { payload: um.text, web: P.web || needsWeb(um.text) } : null);
   if (!saved) { toast('Attach your files again and resend: they were not kept after the page reloaded.', 'err', 5000); return; }
   delete um.queued; S.queued.delete(um.id); refreshUserEl(um); saveChats(); renderChatList();
