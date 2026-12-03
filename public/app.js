@@ -29,7 +29,7 @@ const prefs = {
 const P = {
   model: prefs.get('model', ''), system: prefs.get('system', ''), think: prefs.get('think', false) === true,
   temp: prefs.get('temp', 0.7), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
-  showThink: prefs.get('showThink', true), enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
+  showThink: prefs.get('showThink', true), memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
   theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
 };
 const saveP = k => prefs.set(k, P[k]);
@@ -94,6 +94,7 @@ function md(src) {
       const fence = m[1], lang = m[2] || ''; const code = []; i++;
       while (i < lines.length && !lines[i].trim().startsWith(fence)) code.push(lines[i++]);
       i++;
+      if (lang === 'memory') { out.push(`<div class="mem-slot" data-spec="${esc(code.join('\n'))}"></div>`); continue; }
       if (lang === 'photo-edit') { out.push(`<div class="pe-slot" data-spec="${esc(code.join('\n'))}"></div>`); continue; }
       out.push(`<div class="code"><div class="bar"><span>${esc(lang || 'code')}</span><button class="act copy-code" type="button" aria-label="Copy code">${ICON.copy}<span class="lbl">Copy</span></button></div><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
       continue;
@@ -274,7 +275,7 @@ function paintBot(el, m, live, isLast) {
     extra.innerHTML = '';
   } else {
     if (live) paintLive(content, m.shown ?? m.text);
-    else { content.innerHTML = md(m.text); delete content.dataset.done; content.querySelectorAll('.pe-slot').forEach((slot, k) => mountPhotoEditor(slot, m, k)); }
+    else { content.innerHTML = md(m.text); delete content.dataset.done; content.querySelectorAll('.pe-slot').forEach((slot, k) => mountPhotoEditor(slot, m, k)); content.querySelectorAll('.mem-slot').forEach((slot, k) => mountMemory(slot, m, k)); }
     const srcs = []; const seen = new Set();
     (m.tools || []).forEach(t => (t.sources || []).forEach(s => { const d = domainOf(s.url); if (!seen.has(d)) { seen.add(d); srcs.push(s); } }));
     extra.innerHTML = !live && srcs.length ? `<div class="src-list" style="padding:2px 0 0">${srcs.slice(0, 6).map(srcChip).join('')}</div>` : '';
@@ -394,9 +395,16 @@ const FRESH_RE = new RegExp([
 ].join('|'), 'i');
 const needsWeb = text => !!text && FRESH_RE.test(text);
 
+function memoryPrompt() {
+  if (!P.memory) return '';
+  const facts = (S.memory || []).map(f => `- [${f.id}] ${f.text}`).join('\n');
+  return `\n\nMemory: you remember things about this user across chats. What you know so far:\n${facts || '(nothing yet)'}\nUse it naturally when it's relevant to what they ask; don't recite it or mention having memory unless asked.\nWhen the user tells you something lasting about themselves (name, family, where they live, work, preferences, likes and dislikes, routines, goals, plans) or asks you to remember something (always honour an explicit "remember…" request), end your reply with a fenced code block whose language is memory, containing JSON like {"remember": ["Lives in the Bay Area"], "forget": ["m3"]}. Write each fact as one short line about the user, in the third person. Use forget with a fact's id when they ask you to forget it or it's no longer true (and remember the new version). Never save passwords, account or ID numbers. Don't save things from the current task, topics they only asked about, or guesses. If nothing new is worth saving, add no block. Never mention the block; the app shows the user a small note.`;
+}
+function stripMemory(t) { return String(t || '').replace(/\n*```memory[\s\S]*?(```|$)\s*/g, '\n').trim(); }
+
 function systemPrompt(web) {
   const base = (P.system || '').trim();
-  let s = `You are Alfred, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.
+  let s = `You are Alfred, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.${memoryPrompt()}
 
 Your training data ends around 2025, so it is out of date for anything that changes: who plays for or runs something, scores, standings, prices, releases, news, laws, rankings and anyone's current role. When the tavily_search tool is available, search before answering such questions. When it isn't, answer from what you know but say plainly that it is as of your training data (around 2025) and may have changed, and suggest turning on Web. Never present remembered facts as current, and never invent recent events, stats or quotes.
 
@@ -663,6 +671,14 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
       }
     }
     const d = drain(); if (d) await d;
+    // Safety net: "remember …" always gets saved, even if the model forgot to add a memory block.
+    if (P.memory && bm.text && !/```memory/.test(bm.text)) {
+      const ask = String(um.text || '').match(/^\s*(?:hey\s+alfred[,\s]*)?(?:please\s+|pls\s+|can you\s+|could you\s+)?(?:remember|don'?t forget|do not forget|keep in mind|note down|make a note)\b(?:\s+(?:that|this|:))?[\s,:-]*(.+)$/is);
+      const fact = ask && ask[1].replace(/[?.!\s]+$/, '').trim();
+      if (fact && fact.length > 2 && fact.length <= 300 && !/\b(password|passcode|pin|cvv|ssn|social security)\b|\b\d{12,}\b/i.test(fact)) {
+        bm.text += '\n\n```memory\n' + JSON.stringify({ remember: [fact[0].toUpperCase() + fact.slice(1)] }) + '\n```';
+      }
+    }
     if (!bm.text && !bm.error) bm.error = 'No answer came back. Try again, or raise "Max reply length" in Settings.';
   } catch (e) {
     if (e.name === 'AbortError') { bm.meta = { ...(bm.meta || {}), stopped: true }; if (!bm.text) bm.text = '_Stopped._'; }
@@ -702,7 +718,7 @@ $('thread').addEventListener('click', async e => {
   const idx = c.messages.findIndex(m => m.id === msgEl.dataset.id), m = c.messages[idx];
   if (!m) return;
   switch (btn.dataset.act) {
-    case 'copy': copyText(m.text, btn); break;
+    case 'copy': copyText(stripMemory(m.text), btn); break;
     case 'copy-user': copyText(m.text || '', null); break;
     case 'dl': toggleDl(btn, m); break;
     case 'retry': case 'regen': regenerate(c, idx); break;
@@ -743,7 +759,7 @@ function toggleDl(btn, m) {
   if (btn.getBoundingClientRect().top < 220) menu.classList.add('down');
   menu.addEventListener('click', ev => {
     const f = ev.target.closest('[data-f]')?.dataset.f; if (!f) return;
-    closeDd(); const text = trimChatter(m.text);
+    closeDd(); const text = trimChatter(stripMemory(m.text));
     if (f === 'pdf') exportPdf(text); else if (f === 'docx') exportDocx(text); else { download(new Blob([text + '\n'], { type: 'text/markdown' }), docName(text) + '.md'); toast('Markdown downloaded', 'ok', 1800); }
   });
 }
@@ -855,7 +871,7 @@ function segInit(id, key, cast = String) {
 }
 function openSettings() {
   $('meMenu').hidden = true; closeDrawer();
-  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend;
+  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
   $('maxTokens').max = S.maxOut; $('maxTokens').value = Math.min(P.maxTokens, S.maxOut); $('maxTokVal').textContent = `${(+$('maxTokens').value).toLocaleString()} tokens`;
   dlg.showModal();
 }
@@ -863,6 +879,7 @@ $('openSettings').addEventListener('click', openSettings);
 dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
 $('system').addEventListener('change', () => { P.system = $('system').value; saveP('system'); if (curChat()?.messages.length) toast('Saved: applies from your next new chat', '', 2600); });
 $('showThink').addEventListener('change', () => { P.showThink = $('showThink').checked; saveP('showThink'); renderThread(); });
+$('memoryOn').addEventListener('change', () => { P.memory = $('memoryOn').checked; saveP('memory'); renderMemoryList(); if (P.memory) loadMemory(); });
 $('enterSend').addEventListener('change', () => { P.enterSend = $('enterSend').checked; saveP('enterSend'); input.setAttribute('enterkeyhint', P.enterSend ? 'send' : 'enter'); });
 $('maxTokens').addEventListener('input', () => { P.maxTokens = +$('maxTokens').value; saveP('maxTokens'); $('maxTokVal').textContent = `${P.maxTokens.toLocaleString()} tokens`; });
 $('model').addEventListener('change', () => { P.model = $('model').value; saveP('model'); setStatus('ok', shortModel(P.model)); const c = curChat(); if (c) c.prevId = null; toast('Model changed: starting fresh context'); });
@@ -913,7 +930,7 @@ addEventListener('keydown', e => {
   const h = new Date().getHours();
   $('hello').textContent = `${h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}, ${firstName(me.user)}`;
   loadChats(); S.chatId = null; renderChatList(); renderThread();
-  loadModels();
+  loadModels(); loadMemory();
   if (!isTouch) input.focus();
 })();
 
@@ -1065,3 +1082,75 @@ async function mountPhotoEditor(slot, m, n) {
     }
   });
 }
+
+
+/* ================= long-term memory =================
+   The model ends a reply with ```memory {"remember":[...],"forget":[...]}``` when the user shares
+   something lasting. We save it to /api/memory (per user, private) and show a small note with Undo.
+   New chats get the saved facts in their system prompt. */
+async function loadMemory() {
+  if (!P.memory) { S.memory = []; return; }
+  try { const r = await (await api('/api/memory')).json(); if (Array.isArray(r.facts)) S.memory = r.facts; } catch {}
+  renderMemoryList();
+}
+async function memoryCall(body) {
+  const r = await api('/api/memory', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || 'Memory error');
+  S.memory = j.facts || S.memory; renderMemoryList(); return j;
+}
+const memBusy = new Set();
+function memChip(slot, res, m, k) {
+  const add = (res.added || []).map(f => f.text), rem = (res.removed || []).map(f => f.text);
+  if (res.undone) { slot.innerHTML = `<div class="mem-chip done">🧠 Undone: not saved</div>`; return; }
+  if (!add.length && !rem.length) { slot.innerHTML = ''; return; }
+  const parts = [];
+  if (add.length) parts.push(`<b>Remembered:</b> ${add.map(esc).join(' · ')}`);
+  if (rem.length) parts.push(`<b>Forgot:</b> ${rem.map(esc).join(' · ')}`);
+  slot.innerHTML = `<div class="mem-chip">🧠 <span>${parts.join('<br>')}</span><button type="button" class="mem-undo">Undo</button></div>`;
+  slot.querySelector('.mem-undo').onclick = async e => {
+    e.target.disabled = true;
+    try {
+      await memoryCall({ remove: (res.added || []).map(f => f.id), add: (res.removed || []).map(f => f.text) });
+      m.mem[k] = { ...res, undone: true }; saveChats(); memChip(slot, m.mem[k], m, k); toast('Memory change undone', 'ok', 1600);
+    } catch (err) { e.target.disabled = false; toast(err.message, 'err'); }
+  };
+}
+async function mountMemory(slot, m, k) {
+  m.mem ||= {};
+  if (m.mem[k]) return memChip(slot, m.mem[k], m, k);
+  if (!P.memory) return;
+  const key = `${m.id}:${k}`; if (memBusy.has(key)) return; memBusy.add(key);
+  let spec;
+  try {
+    let t = slot.dataset.spec.trim().replace(/^[^{]*/, '').replace(/[^}]*$/, '').replace(/,\s*([}\]])/g, '$1');
+    spec = JSON.parse(t);
+  } catch { memBusy.delete(key); return; }
+  const add = [].concat(spec.remember || spec.add || []).filter(x => typeof x === 'string');
+  const remove = [].concat(spec.forget || spec.remove || []).map(String);
+  if (!add.length && !remove.length) { memBusy.delete(key); return; }
+  try {
+    const res = await memoryCall({ add, remove });
+    m.mem[k] = { added: res.added, removed: res.removed }; saveChats();
+    // the slot may have been re-rendered meanwhile: update whichever copy is on screen
+    document.querySelectorAll('.mem-slot').forEach(sl => { if (sl === slot || !sl.isConnected) return; });
+    memChip(slot, m.mem[k], m, k);
+  } catch (err) { slot.innerHTML = `<div class="mem-chip err">🧠 Couldn't save to memory: ${esc(err.message)}</div>`; }
+  memBusy.delete(key);
+}
+function renderMemoryList() {
+  const box = $('memoryList'); if (!box) return;
+  if (!P.memory) { box.innerHTML = '<div class="help">Memory is off: Alfred won\'t save or use facts about you.</div>'; return; }
+  const facts = S.memory || [];
+  box.innerHTML = facts.length
+    ? facts.slice().reverse().map(f => `<div class="mem-row"><span>${esc(f.text)}</span><button type="button" class="mem-del" data-id="${esc(f.id)}" title="Forget this" aria-label="Forget this">✕</button></div>`).join('')
+      + `<button type="button" class="chip" id="memClear">Forget everything</button>`
+    : '<div class="help">Nothing yet. Tell Alfred about yourself, or say "remember that…"</div>';
+}
+document.addEventListener('click', async e => {
+  const del = e.target.closest('.mem-del');
+  if (del) { del.disabled = true; try { await memoryCall({ remove: [del.dataset.id] }); } catch (err) { toast(err.message, 'err'); del.disabled = false; } return; }
+  if (e.target.id === 'memClear') {
+    if (!confirm('Forget everything Alfred remembers about you?')) return;
+    try { await memoryCall({ clear: true }); toast('Memory cleared', 'ok', 1600); } catch (err) { toast(err.message, 'err'); }
+  }
+});

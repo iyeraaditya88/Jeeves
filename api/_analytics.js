@@ -16,7 +16,7 @@ export const IDLE_MS = 30 * 60 * 1000;
 const PREFIX = 'analytics/';
 
 // ---------- storage adapter ----------
-function store() {
+export function store() {
   if (process.env.ANALYTICS_DIR) {
     const root = process.env.ANALYTICS_DIR;
     return {

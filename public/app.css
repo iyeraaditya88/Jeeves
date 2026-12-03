@@ -338,3 +338,17 @@ dialog::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur(2px)
 .pe-sl { display: grid; grid-template-columns: 82px 1fr 34px; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .pe-sl input { width: 100%; accent-color: var(--accent); }
 .pe-sl output { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+
+/* ---- memory ---- */
+.mem-slot:empty { display: none; }
+.mem-chip { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 2px; padding: 8px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--text); font-size: 13px; line-height: 1.45; }
+.mem-chip span { flex: 1; }
+.mem-chip b { font-weight: 600; }
+.mem-chip.done, .mem-chip.err { background: none; border: 1px solid var(--line); color: var(--muted); }
+.mem-undo { border: 0; background: none; color: var(--accent); font-weight: 600; font-size: 13px; cursor: pointer; padding: 0 2px; }
+#memoryList { display: grid; gap: 6px; max-height: 260px; overflow: auto; }
+.mem-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 13.5px; }
+.mem-row span { flex: 1; }
+.mem-del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 2px 4px; border-radius: 6px; }
+.mem-del:hover { color: var(--text); background: var(--line); }
+#memClear { justify-self: start; margin-top: 4px; }
