@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const APP_VERSION = '2026.12.03-8';
+const APP_VERSION = '2026.12.03-9';
 const VOICE_ENABLED = false;   // voice mode + read-aloud are hidden for now
 if (!VOICE_ENABLED) document.documentElement.classList.add('no-voice');
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
@@ -34,10 +34,39 @@ const prefs = {
 const P = {
   model: prefs.get('model', ''), system: prefs.get('system', ''), think: prefs.get('think', false) === true,
   temp: prefs.get('temp', 0.7), folder: prefs.get('folder', ''), textSize: prefs.get('textSize', 'm'), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
-  showThink: prefs.get('showThink', true), voiceName: prefs.get('voiceName', ''), voiceRate: prefs.get('voiceRate', 1), voiceDebug: prefs.get('voiceDebug', false) === true, voiceSpeak: prefs.get('voiceSpeak', true) !== false, notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
+  showThink: prefs.get('showThink', true), voiceName: prefs.get('voiceName', ''), voiceRate: prefs.get('voiceRate', 1), voiceDebug: prefs.get('voiceDebug', false) === true, voiceSpeak: prefs.get('voiceSpeak', true) !== false, notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), haptics: prefs.get('haptics', true) !== false, web: prefs.get('web', false),
   theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
 };
 const saveP = k => prefs.set(k, P[k]);
+/* ---------------- haptics ----------------
+   Android: navigator.vibrate. iPhone (iOS 18+): Safari has no vibrate API, but toggling a hidden
+   <input type="checkbox" switch> fires the Taptic Engine. iOS only allows it shortly after a tap. */
+const Haptic = (() => {
+  const vib = typeof navigator.vibrate === 'function';
+  let label = null, lastTick = 0, lastLight = 0;
+  function pulse() {
+    if (vib) return;
+    if (!label) {
+      label = document.createElement('label'); label.setAttribute('aria-hidden', 'true');
+      label.style.cssText = 'position:fixed;left:-200px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden';
+      const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
+      label.appendChild(i); document.body.appendChild(label);
+      label.addEventListener('click', e => e.stopPropagation());   // never reach the app's own click handlers
+    }
+    const a = document.activeElement;
+    try { label.click(); } catch {}
+    if (a && a !== document.body && document.activeElement !== a) a.focus({ preventScroll: true });   // keep the keyboard up
+  }
+  const on = () => isTouch && P.haptics;
+  const play = (pattern, taps) => { if (!on()) return; if (vib) { try { navigator.vibrate(pattern); } catch {} } else taps.forEach(ms => ms ? setTimeout(pulse, ms) : pulse()); };
+  return {
+    light() { const t = performance.now(); if (t - lastLight < 80) return; lastLight = t; play(10, [0]); },          // taps, send, first words
+    tick() { const t = performance.now(); if (t - lastTick < 320) return; lastTick = t; play(6, [0]); },              // text flowing in
+    done() { play([12, 70, 18], [0, 110]); },                                                                       // reply finished
+    error() { play([25, 60, 25, 60, 25], [0, 120, 240]); },
+  };
+})();
+
 
 /* ---------------- helpers ---------------- */
 async function api(url, opts) {
@@ -320,6 +349,7 @@ function paintLive(content, text) {
     const tmp = document.createElement('div'); tmp.innerHTML = md(text.slice(done, cut));
     for (const n of [...tmp.children]) { n.classList.add('fresh'); settled.appendChild(n); }
     content.dataset.done = String(cut);
+    Haptic.tick();
   }
   const html = md(tidyTail(text.slice(Math.max(cut, done))));
   if (tail.dataset.html !== html) { tail.dataset.html = html; tail.innerHTML = html; tail.lastElementChild?.classList.add('cursor'); }
@@ -671,7 +701,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
           case 'tool_call.failure':
             if (!cur) { cur = {}; bm.tools.push(cur); } cur.status = 'fail'; cur.reason = ev.reason; cur = null; repaint(); break;
           case 'message.start': if (bm.think && !bm.thinkDone) { bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); } setStatus('busy', 'Writing…'); break;
-          case 'message.delta': if (!wordAt) wordAt = performance.now(); if (!firstAt) firstAt = wordAt; bm.text += ev.content || ''; repaint(); break;
+          case 'message.delta': if (!wordAt) { wordAt = performance.now(); Haptic.light(); } if (!firstAt) firstAt = wordAt; bm.text += ev.content || ''; repaint(); break;
           case 'error': throw new Error(ev.error?.message || 'Something went wrong');
           case 'chat.end': {
             const res = ev.result || {};
@@ -711,6 +741,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
   if (wordAt) bm.meta.first = ((wordAt - t0) / 1000).toFixed(1);
   bm.tools = bm.tools.filter(t => t.status === 'ok' || t.status === 'fail');
   paintBot(el, bm, false, true);
+  if (bm.error) Haptic.error(); else if (bm.meta?.stopped) Haptic.light(); else Haptic.done();
   finish(c);
   notifyDone(c, bm);
   voiceAfterReply(bm);
@@ -915,13 +946,14 @@ function segInit(id, key, cast = String) {
 }
 function openSettings() {
   $('meMenu').hidden = true; closeDrawer();
-  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; renderVoicePicker(); $('voiceDebugOn').checked = P.voiceDebug; $('appVersion').textContent = 'Alfred version ' + APP_VERSION; $('voiceSpeak').checked = P.voiceSpeak; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
+  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('hapticsOn').checked = P.haptics; renderVoicePicker(); $('voiceDebugOn').checked = P.voiceDebug; $('appVersion').textContent = 'Alfred version ' + APP_VERSION; $('voiceSpeak').checked = P.voiceSpeak; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
   $('maxTokens').max = S.maxOut; $('maxTokens').value = Math.min(P.maxTokens, S.maxOut); $('maxTokVal').textContent = `${(+$('maxTokens').value).toLocaleString()} tokens`;
   dlg.showModal();
 }
 $('openSettings').addEventListener('click', openSettings);
 dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
 $('system').addEventListener('change', () => { P.system = $('system').value; saveP('system'); if (curChat()?.messages.length) toast('Saved: applies from your next new chat', '', 2600); });
+$('hapticsOn').addEventListener('change', () => { P.haptics = $('hapticsOn').checked; saveP('haptics'); if (P.haptics) Haptic.done(); });
 $('showThink').addEventListener('change', () => { P.showThink = $('showThink').checked; saveP('showThink'); renderThread(); });
 $('voiceSpeak').addEventListener('change', e => { P.voiceSpeak = e.target.checked; saveP('voiceSpeak'); });
 $('memoryOn').addEventListener('change', () => { P.memory = $('memoryOn').checked; saveP('memory'); renderMemoryList(); if (P.memory) loadMemory(); });
@@ -1819,3 +1851,9 @@ $('palInput').addEventListener('keydown', e => {
 });
 $('palList').addEventListener('click', e => { const b = e.target.closest('.pal-item'); if (b) palRun(+b.dataset.i); });
 $('palette').addEventListener('click', e => { if (e.target === $('palette')) $('palette').close(); });
+
+/* light haptic on taps of buttons, chips and chat items */
+document.addEventListener('click', e => {
+  if (!e.isTrusted) return;
+  if (e.target.closest('button, [role="button"], .chat-item, .fu-chip, a.btn, .menu a, summary')) Haptic.light();
+}, true);

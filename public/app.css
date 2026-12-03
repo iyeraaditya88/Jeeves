@@ -492,3 +492,5 @@ html[data-size="xl"] #thread { font-size: 19.5px; }
 .dg-err button { border: 1px solid var(--line2); background: var(--panel); color: var(--text); border-radius: 99px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
 .dg-err button:hover { border-color: var(--accent); }
 @media (max-width: 600px) { .dg-tools .act .lbl { display: none; } .dg-stage { padding: 10px; } }
+
+@media (hover: hover) and (pointer: fine) { .touch-only { display: none !important; } }
