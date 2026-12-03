@@ -95,6 +95,9 @@
           <button type="button" class="chip" id="webChip" aria-pressed="false" title="Let Jeeves search the web for live info">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>Web
           </button>
+          <button type="button" class="chip" id="thinkChip" aria-pressed="false" title="Think before answering: slower, better for hard questions">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0012 3z"/></svg>Think
+          </button>
           <button type="submit" class="round send" id="send" aria-label="Send" disabled>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
@@ -119,13 +122,6 @@
       <label for="system">Custom instructions</label>
       <textarea id="system" rows="3" placeholder="e.g. Answer briefly. I live in Bangalore. Use simple language."></textarea>
       <div class="help">Applies from your next new chat. Today's date and time are added automatically.</div>
-    </div>
-    <div class="field">
-      <div class="lab">Thinking</div>
-      <div class="seg" id="reasoningSeg">
-        <button data-v="">Auto</button><button data-v="off">Off</button><button data-v="low">Low</button><button data-v="medium">Medium</button><button data-v="high">High</button>
-      </div>
-      <div class="help">Off is fastest. More thinking helps with tricky questions.</div>
     </div>
     <div class="field">
       <div class="lab">Style</div>

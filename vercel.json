@@ -3,19 +3,38 @@
   "framework": null,
   "buildCommand": "",
   "outputDirectory": "public",
+  "regions": [
+    "sfo1"
+  ],
   "cleanUrls": false,
   "functions": {
-    "api/chat.js": { "maxDuration": 300 },
-    "api/extract.js": { "maxDuration": 60, "memory": 1024 },
-    "api/**/*.js": { "maxDuration": 30 }
+    "api/chat.js": {
+      "maxDuration": 300
+    },
+    "api/extract.js": {
+      "maxDuration": 60,
+      "memory": 1024
+    },
+    "api/**/*.js": {
+      "maxDuration": 30
+    }
   },
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "same-origin" },
-        { "key": "X-Frame-Options", "value": "DENY" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        }
       ]
     }
   ]

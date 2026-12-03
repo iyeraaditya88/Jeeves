@@ -27,7 +27,7 @@ const prefs = {
   set(k, v) { try { localStorage.setItem(this._k(k), JSON.stringify(v)); } catch {} },
 };
 const P = {
-  model: prefs.get('model', ''), system: prefs.get('system', ''), reasoning: prefs.get('reasoning', ''),
+  model: prefs.get('model', ''), system: prefs.get('system', ''), think: prefs.get('think', false) === true,
   temp: prefs.get('temp', 0.7), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
   showThink: prefs.get('showThink', true), enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
   theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
@@ -280,7 +280,8 @@ function paintBot(el, m, live, isLast) {
   if (live) { foot.innerHTML = ''; return; }
   const meta = [];
   if (m.meta) {
-    if (m.meta.secs) meta.push(`${m.meta.secs}s`);
+    if (m.meta.first) meta.push(`first word ${m.meta.first}s`);
+    if (m.meta.secs) meta.push(`${m.meta.first ? 'done ' : ''}${m.meta.secs}s`);
     if (m.meta.tps) meta.push(`${Math.round(m.meta.tps)} tok/s`);
     if (m.meta.stopped) meta.push('stopped');
     else if (m.meta.finish === 'length') meta.push('hit length limit');
@@ -382,7 +383,7 @@ function nowString() {
 function systemPrompt(web) {
   const base = (P.system || '').trim();
   let s = `You are Jeeves, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.`;
-  if (web) s += `\nYou can search the web with tavily_search. Use it for anything current (news, weather, prices, scores, deals, recent events). Trust results that match today's date and ignore older ones. Give exact figures and times from the best source and name the source.`;
+  if (web) s += `\nYou can search the web with tavily_search. Use it for anything current (news, weather, prices, scores, deals, recent events). Trust results that match today's date and ignore older ones. Give exact figures and times from the best source and name the source. When you call tavily_search, pass max_results: 3 and search_depth: "basic" unless the question truly needs more, and search once unless the first results are clearly not enough.`;
   return s;
 }
 
@@ -493,6 +494,8 @@ input.addEventListener('keydown', e => {
 });
 function setWeb(on) { P.web = on; saveP('web'); const c = $('webChip'); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); }
 $('webChip').addEventListener('click', () => { setWeb(!P.web); toast(P.web ? '🌐 Web search on' : 'Web search off', '', 1400); });
+function setThink(on) { P.think = on; saveP('think'); const c = $('thinkChip'); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); }
+$('thinkChip').addEventListener('click', () => { setThink(!P.think); toast(P.think ? '💡 Think mode: slower, more careful answers' : '⚡ Quick mode: fast answers', '', 1800); });
 $('form').addEventListener('submit', e => {
   e.preventDefault();
   if (S.controller) { stopGen(); return; }
@@ -546,14 +549,14 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
   const bm = { id: uid(), role: 'bot', text: '', think: '', tools: [], ts: Date.now() };
   c.messages.push(bm);
   const el = botEl(bm, true); $('thread').appendChild(el); paintBot(el, bm, true, true);
-  anchorTurn(el); setStatus('busy', 'Thinking…');
+  anchorTurn(el); setStatus('busy', P.think ? 'Thinking…' : 'Replying…');
 
   const ctx = isRetryFresh ? null : um.ctxBefore;
   let input = payload;
   if (ctx) { const stamp = `[Current date and time: ${nowString()}]\n`; input = typeof input === 'string' ? stamp + input : [{ ...input[0], content: stamp + input[0].content }, ...input.slice(1)]; }
   const body = { model: P.model || S.models[0], input, stream: true, web, temperature: +P.temp, max_output_tokens: Math.min(+P.maxTokens || 4096, S.maxOut) };
   if (!ctx) body.system_prompt = systemPrompt(web);
-  if (P.reasoning) body.reasoning = P.reasoning;
+  if (!S.noReasonCtl) body.reasoning = P.think ? 'on' : 'off';
   if (ctx) body.previous_response_id = ctx;
   const json = JSON.stringify(body);
   if (json.length > MAX_BODY) {
@@ -562,7 +565,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
   }
 
   S.controller = new AbortController(); updateSend();
-  const t0 = performance.now(); let thinkStart = 0, raf = 0, cur = null;
+  const t0 = performance.now(); let thinkStart = 0, raf = 0, cur = null, firstAt = 0, wordAt = 0;
   bm.shown = ''; let shownF = 0, last = 0, drained = null;
   const tick = now => {
     raf = 0; const dt = last ? Math.min(64, now - last) : 16; last = now;
@@ -583,6 +586,10 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
     const r = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json, signal: S.controller.signal });
     if (!r.ok) {
       let msg = await r.text(); try { msg = JSON.parse(msg).error || msg; } catch {}
+      if (body.reasoning && /reasoning/i.test(msg)) { // this model can't switch thinking on/off: stop sending it
+        S.noReasonCtl = true; c.messages = c.messages.filter(m => m !== bm); el.remove(); S.controller = null;
+        return runTurn(c, um, payload, web, isRetryFresh);
+      }
       if (ctx && /previous|response.*(not|unknown|found)|no such response/i.test(msg)) {
         c.messages = c.messages.filter(m => m !== bm); el.remove(); S.controller = null;
         toast('Earlier context expired, so continuing fresh', '', 3500);
@@ -602,7 +609,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
           case 'model_load.start': setStatus('busy', 'Loading model…'); break;
           case 'model_load.progress': setStatus('busy', `Loading ${Math.round((ev.progress || 0) * 100)}%`); break;
           case 'reasoning.start': thinkStart = performance.now(); setStatus('busy', 'Thinking…'); break;
-          case 'reasoning.delta': if (!thinkStart) thinkStart = performance.now(); bm.think += ev.content || ''; repaint(); break;
+          case 'reasoning.delta': if (!firstAt) firstAt = performance.now(); if (!thinkStart) thinkStart = performance.now(); bm.think += ev.content || ''; repaint(); break;
           case 'reasoning.end': bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); repaint(); break;
           case 'tool_call.start': if (bm.think && !bm.thinkDone) { bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); }
             cur = { query: '', sources: [], status: 'running' }; bm.tools.push(cur); setStatus('busy', 'Searching…'); repaint(); break;
@@ -614,7 +621,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
           case 'tool_call.failure':
             if (!cur) { cur = {}; bm.tools.push(cur); } cur.status = 'fail'; cur.reason = ev.reason; cur = null; repaint(); break;
           case 'message.start': if (bm.think && !bm.thinkDone) { bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); } setStatus('busy', 'Writing…'); break;
-          case 'message.delta': bm.text += ev.content || ''; repaint(); break;
+          case 'message.delta': if (!wordAt) wordAt = performance.now(); if (!firstAt) firstAt = wordAt; bm.text += ev.content || ''; repaint(); break;
           case 'error': throw new Error(ev.error?.message || 'Something went wrong');
           case 'chat.end': {
             const res = ev.result || {};
@@ -637,6 +644,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
   delete bm.shown;
   bm.thinkDone = true; if (bm.think && !bm.thinkSecs) bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000));
   bm.meta = { ...(bm.meta || {}), secs: ((performance.now() - t0) / 1000).toFixed(1) };
+  if (wordAt) bm.meta.first = ((wordAt - t0) / 1000).toFixed(1);
   bm.tools = bm.tools.filter(t => t.status === 'ok' || t.status === 'fail');
   paintBot(el, bm, false, true);
   finish(c);
@@ -831,7 +839,7 @@ $('enterSend').addEventListener('change', () => { P.enterSend = $('enterSend').c
 $('maxTokens').addEventListener('input', () => { P.maxTokens = +$('maxTokens').value; saveP('maxTokens'); $('maxTokVal').textContent = `${P.maxTokens.toLocaleString()} tokens`; });
 $('model').addEventListener('change', () => { P.model = $('model').value; saveP('model'); setStatus('ok', shortModel(P.model)); const c = curChat(); if (c) c.prevId = null; toast('Model changed: starting fresh context'); });
 $('clearChats').addEventListener('click', () => { if (!confirm('Delete all your chats on this device?')) return; S.chats = []; saveChats(true); newChat(); dlg.close(); toast('All chats deleted', 'ok'); });
-segInit('reasoningSeg', 'reasoning'); segInit('tempSeg', 'temp', Number); segInit('framesSeg', 'frames', Number);
+segInit('tempSeg', 'temp', Number); segInit('framesSeg', 'frames', Number);
 
 /* ---------------- keyboard shortcuts ---------------- */
 $('ncKbd').textContent = isMac ? '⌘⇧O' : 'Ctrl⇧O';
@@ -863,7 +871,7 @@ addEventListener('keydown', e => {
 (async function boot() {
   applyTheme(); syncMenuBtn();
   if (P.collapsed && !mobile()) app.classList.add('collapsed'); syncMenuBtn();
-  setWeb(P.web); input.setAttribute('enterkeyhint', P.enterSend ? 'send' : 'enter');
+  setWeb(P.web); setThink(P.think); input.setAttribute('enterkeyhint', P.enterSend ? 'send' : 'enter');
   if (isTouch) input.placeholder = 'Message Jeeves';
   updateSend();
   let me;
