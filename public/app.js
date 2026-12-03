@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const APP_VERSION = '2026.12.03-voice3';
+const APP_VERSION = '2026.12.03-voice4';
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
 const MAX_IMG = 1024, MAX_FRAME = 768, THUMB = 200;
 const ICON = {
@@ -32,7 +32,7 @@ const prefs = {
 const P = {
   model: prefs.get('model', ''), system: prefs.get('system', ''), think: prefs.get('think', false) === true,
   temp: prefs.get('temp', 0.7), folder: prefs.get('folder', ''), textSize: prefs.get('textSize', 'm'), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
-  showThink: prefs.get('showThink', true), voiceSpeak: prefs.get('voiceSpeak', true) !== false, notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
+  showThink: prefs.get('showThink', true), voiceName: prefs.get('voiceName', ''), voiceRate: prefs.get('voiceRate', 1), voiceDebug: prefs.get('voiceDebug', false) === true, voiceSpeak: prefs.get('voiceSpeak', true) !== false, notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
   theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
 };
 const saveP = k => prefs.set(k, P[k]);
@@ -900,7 +900,7 @@ function segInit(id, key, cast = String) {
 }
 function openSettings() {
   $('meMenu').hidden = true; closeDrawer();
-  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('appVersion').textContent = 'Alfred version ' + APP_VERSION; $('voiceSpeak').checked = P.voiceSpeak; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
+  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; renderVoicePicker(); $('voiceDebugOn').checked = P.voiceDebug; $('appVersion').textContent = 'Alfred version ' + APP_VERSION; $('voiceSpeak').checked = P.voiceSpeak; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
   $('maxTokens').max = S.maxOut; $('maxTokens').value = Math.min(P.maxTokens, S.maxOut); $('maxTokVal').textContent = `${(+$('maxTokens').value).toLocaleString()} tokens`;
   dlg.showModal();
 }
@@ -914,7 +914,7 @@ $('enterSend').addEventListener('change', () => { P.enterSend = $('enterSend').c
 $('maxTokens').addEventListener('input', () => { P.maxTokens = +$('maxTokens').value; saveP('maxTokens'); $('maxTokVal').textContent = `${P.maxTokens.toLocaleString()} tokens`; });
 $('model').addEventListener('change', () => { P.model = $('model').value; saveP('model'); setStatus('ok', shortModel(P.model)); const c = curChat(); if (c) c.prevId = null; toast('Model changed: starting fresh context'); });
 $('clearChats').addEventListener('click', () => { if (!confirm(SYNC?.on ? 'Delete all your chats on all your devices?' : 'Delete all your chats on this device?')) return; S.chats = []; saveChats(true); syncDelete(null, true); newChat(); dlg.close(); toast('All chats deleted', 'ok'); });
-segInit('tempSeg', 'temp', Number); segInit('framesSeg', 'frames', Number); segInit('sizeSeg', 'textSize'); $('sizeSeg').addEventListener('click', applyTextSize);
+segInit('tempSeg', 'temp', Number); segInit('framesSeg', 'frames', Number); segInit('sizeSeg', 'textSize'); segInit('rateSeg', 'voiceRate', Number); $('sizeSeg').addEventListener('click', applyTextSize);
 
 /* ---------------- keyboard shortcuts ---------------- */
 $('ncKbd').textContent = isMac ? '⌘⇧O' : 'Ctrl⇧O';
@@ -1259,98 +1259,167 @@ setInterval(() => { if (document.visibilityState === 'visible') pullChats(); }, 
    so every turn uses a fresh recognizer, and a watchdog recovers if Safari never reports the end. */
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const V = { on: false, rec: null, state: 'off', base: '', heard: '', silence: 0, watchdog: 0, startT: 0, misses: 0, hinted: false };
+const V = { on: false, rec: null, state: 'off', base: '', heard: '', silence: 0, watchdog: 0, startT: 0, misses: 0, hinted: false, narr: null, dbg: {} };
 function micState(state) {   // 'off' | 'listen' | 'wait' (Alfred thinking/speaking) | 'ready' (tap to talk)
   V.state = state; const b = $('micBtn'); if (!b) return;
   b.classList.toggle('rec', state === 'listen'); b.classList.toggle('vwait', state === 'wait'); b.classList.toggle('vready', state === 'ready');
   b.setAttribute('aria-pressed', String(state !== 'off'));
   b.title = { off: 'Talk to Alfred', listen: 'Listening… tap to send (or to stop if you haven’t spoken)', wait: 'Tap to interrupt and talk', ready: 'Tap to talk' }[state];
+  vdbg({ state });
 }
 function stopVoice() { endVoice(); }
 function sendForm() { const f = $('form'); if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); }
 function dropRec() { const r = V.rec; V.rec = null; clearInterval(V.silence); clearTimeout(V.watchdog); clearTimeout(V.startT); if (r) { r.onstart = r.onend = r.onresult = r.onerror = null; try { r.abort(); } catch {} } }
 function endVoice(msg) {
-  V.on = false; dropRec(); try { speechSynthesis.cancel(); } catch {}
+  V.on = false; V.narr = null; dropRec(); try { speechSynthesis.cancel(); } catch {}
   micState('off'); if (msg) toast(msg, '', 2200);
 }
-function readyToTalk() {   // the browser wouldn't start the mic by itself: wait for a tap
+function readyToTalk() {
   dropRec(); if (!V.on) return; micState('ready');
   if (!V.hinted) { V.hinted = true; toast('Tap 🎤 to reply', '', 2200); }
 }
-function listen(fromTap = false) {
+
+/* ----- troubleshooting readout (Settings → Voice troubleshooting) ----- */
+function vdbg(patch) {
+  Object.assign(V.dbg, patch);
+  const el = $('voiceDbg'); if (!el || !P.voiceDebug) { if (el) el.hidden = true; return; }
+  const d = V.dbg; el.hidden = false;
+  el.textContent = `v${APP_VERSION} · ${standalone() ? 'app' : 'browser'} · ${isIOS ? 'iOS' : 'other'} · state ${d.state || '-'} · start ${d.started ? 'yes' : 'no'} · results ${d.n || 0} · words ${d.words || 0} · changed ${d.since != null ? (d.since / 1000).toFixed(1) + 's ago' : '-'} · final ${d.final ? 'yes' : 'no'} · end ${d.ends || 0} · err ${d.err || '-'} · sent ${d.sent || 0}`;
+}
+
+/* ----- echo filter: is the mic just hearing Alfred's own voice? ----- */
+const words = t => (t || '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+function isEcho(heard) {
+  if (!V.narr) return false;
+  const w = words(heard); if (w.length < 2) return true;   // too little to tell yet
+  const hit = w.filter(x => V.narr.set.has(x)).length;
+  return hit / w.length >= 0.6;
+}
+
+function listen(fromTap = false, narration = null) {
   if (!V.on) return;
   dropRec();
   const r = new SpeechRec(); V.rec = r; V.heard = '';
-  r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = !isIOS; r.maxAlternatives = 1;
+  r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = narration ? true : !isIOS; r.maxAlternatives = 1;
+  V.narr = narration ? { set: new Set(words(narration)) } : null;
   V.base = input.value.trim() ? input.value.replace(/\s*$/, ' ') : '';
-  let started = false;
+  let started = false, from = 0, lastTxt = '', lastChange = Date.now(), finalAt = 0, n = 0;
+  V.dbg = { state: V.state, started: false, n: 0, words: 0, since: null, final: false, ends: V.dbg.ends || 0, err: V.dbg.err, sent: V.dbg.sent || 0 }; vdbg({});
   const said = () => { const t = input.value.trim(); return t && t !== V.base.trim(); };
-  // Send as soon as you pause: don't wait for Safari to report the end (iPhones often don't, or do it late)
-  const submitHeard = () => { if (V.rec !== r || !said()) return; dropRec(); V.misses = 0; micState('wait'); sendForm(); };
-  r.onstart = () => { started = true; clearTimeout(V.startT); micState('listen'); };
-  // iPhone Safari keeps re-sending the same words while you're silent, so "paused" means
-  // "the words haven't changed for 1.3 s", checked on a clock rather than on each event.
-  let lastTxt = '', lastChange = Date.now(), finalAt = 0;
+  const submitHeard = () => { if (V.rec !== r || !said() || V.narr) return; dropRec(); V.misses = 0; micState('wait'); V.dbg.sent = (V.dbg.sent || 0) + 1; vdbg({}); sendForm(); };
+  r.onstart = () => { started = true; clearTimeout(V.startT); if (!V.narr) micState('listen'); vdbg({ started: true }); };
   r.onresult = e => {
-    let txt = ''; for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
-    const norm = txt.replace(/\s+/g, ' ').trim().toLowerCase();
+    n++;
+    // while Alfred is talking, ignore what sounds like his own voice; anything else is you interrupting
+    if (V.narr) {
+      let tail = ''; for (let i = from; i < e.results.length; i++) tail += e.results[i][0].transcript;
+      if (isEcho(tail)) { if (e.results[e.results.length - 1]?.isFinal) from = e.results.length; vdbg({ n }); return; }
+      V.narr = null; try { speechSynthesis.cancel(); } catch {} micState('listen');
+    }
+    let txt = ''; for (let i = from; i < e.results.length; i++) txt += e.results[i][0].transcript;
+    const norm = words(txt).join(' ');
     const last = e.results[e.results.length - 1];
     if (last && last.isFinal) finalAt = finalAt || Date.now(); else finalAt = 0;
-    if (norm === lastTxt) return;
+    vdbg({ n, final: !!(last && last.isFinal) });
+    if (norm === lastTxt) return;   // iPhone repeats the same words while you're silent
     lastTxt = norm; lastChange = Date.now();
     V.heard = txt.trim(); input.value = V.base + txt.replace(/^\s+/, ''); autosize(); updateSend();
+    vdbg({ words: norm ? norm.split(' ').length : 0 });
   };
-  clearInterval(V.silence);
   V.silence = setInterval(() => {
     if (V.rec !== r) { clearInterval(V.silence); return; }
-    if (!V.heard) return;
-    const quiet = Date.now() - lastChange;
+    if (!V.heard || V.narr) return;
+    const quiet = Date.now() - lastChange; vdbg({ since: quiet });
     if (quiet >= 1300 || (finalAt && Date.now() - finalAt >= 600 && quiet >= 600)) submitHeard();
   }, 200);
   r.onerror = e => {
+    vdbg({ err: e.error });
     if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e.error)) {
+      if (V.narr) { dropRec(); return; }   // couldn't listen during narration: fine, we'll listen after
       if (fromTap) endVoice(e.error === 'audio-capture' ? 'The microphone is busy. Try again.' : 'Allow microphone access to talk to Alfred.');
       else readyToTalk();
     }
   };
   r.onend = () => {
+    V.dbg.ends = (V.dbg.ends || 0) + 1; vdbg({});
     if (V.rec !== r) return;
+    if (V.narr) { dropRec(); return; }   // stopped during narration; narration end will restart listening
+    if (said()) { dropRec(); V.misses = 0; micState('wait'); V.dbg.sent = (V.dbg.sent || 0) + 1; sendForm(); return; }
     dropRec();
     if (!V.on) return;
-    if (said()) { V.misses = 0; micState('wait'); sendForm(); return; }
     if (!started) { readyToTalk(); return; }
     if (++V.misses >= 2) { endVoice('Voice mode off'); return; }
     listen(fromTap);
   };
-  // if the mic never actually starts (common on iPhone without a tap), fall back to tap-to-talk
-  V.startT = setTimeout(() => { if (V.rec === r && !started) { if (fromTap) { dropRec(); listen(false); } else readyToTalk(); } }, fromTap ? 2500 : 1800);
-  V.watchdog = setTimeout(() => { if (V.rec === r && !V.heard) r.onend?.(); }, 9000);
-  micState('listen');
-  try { r.start(); } catch { if (fromTap) endVoice('Could not start the microphone. Try again.'); else readyToTalk(); }
+  if (!narration) V.startT = setTimeout(() => { if (V.rec === r && !started) { if (fromTap) { dropRec(); listen(false); } else readyToTalk(); } }, fromTap ? 2500 : 1800);
+  V.watchdog = setTimeout(() => { if (V.rec === r && !V.heard && !V.narr) r.onend?.(); }, narration ? 600000 : 9000);
+  if (!narration) micState('listen');
+  try { r.start(); } catch { if (narration) { V.rec = null; return; } if (fromTap) endVoice('Could not start the microphone. Try again.'); else readyToTalk(); }
+}
+
+/* ----- a pleasant voice ----- */
+const NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|ralph|fred|junior|kathy|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley)\b/i;
+function voiceScore(v) {
+  const lang = (navigator.language || 'en-US').toLowerCase(), vl = (v.lang || '').toLowerCase().replace('_', '-');
+  if (!vl.startsWith(lang.slice(0, 2))) return -1;
+  if (NOVELTY.test(v.name)) return -1;
+  let s = vl === lang ? 10 : 0;
+  if (/premium/i.test(v.name)) s += 60;
+  if (/enhanced/i.test(v.name)) s += 45;
+  if (/natural|neural|online/i.test(v.name)) s += 50;
+  if (/siri/i.test(v.name)) s += 35;
+  if (/google/i.test(v.name)) s += 30;
+  if (/\b(ava|samantha|allison|susan|zoe|evan|nathan|noelle|serena|daniel|karen|moira|tessa|aria|jenny|guy|sonia|libby|ryan|natasha|neerja|prabhat|isha|rishi)\b/i.test(v.name)) s += 20;
+  if (v.default) s += 3;
+  return s;
+}
+function voiceList() { try { return speechSynthesis.getVoices().filter(v => voiceScore(v) >= 0).sort((a, b) => voiceScore(b) - voiceScore(a)); } catch { return []; } }
+function pickVoice() { const l = voiceList(); return l.find(v => v.name === P.voiceName) || l[0] || null; }
+function utter(text) {
+  const u = new SpeechSynthesisUtterance(text); const v = pickVoice();
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = navigator.language || 'en-US';
+  u.rate = +P.voiceRate || 1; u.pitch = 1;
+  return u;
+}
+const speakable = t => t.replace(/\p{Extended_Pictographic}️?/gu, '').replace(/•\s*/g, '').replace(/\s{2,}/g, ' ');
+function chunks(text) {
+  return (text.match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [text]).reduce((a, p) => { if (a.length && (a[a.length - 1] + p).length < 220) a[a.length - 1] += p; else a.push(p); return a; }, []).filter(p => p.trim());
 }
 function speakText(text, done) {
   const synth = window.speechSynthesis; let fired = false;
   const end = () => { if (fired) return; fired = true; clearInterval(poll); clearTimeout(cap); done?.(); };
-  if (!synth || !text) { done?.(); return; }
+  text = speakable(text);
+  if (!synth || !text.trim()) { done?.(); return; }
   synth.cancel();
-  const parts = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g)?.reduce((a, p) => { if (a.length && (a[a.length - 1] + p).length < 220) a[a.length - 1] += p; else a.push(p); return a; }, []).filter(p => p.trim()) || [text];
-  let left = parts.length;
-  parts.forEach(p => {
-    const u = new SpeechSynthesisUtterance(p.trim()); u.lang = navigator.language || 'en-US'; u.rate = 1.03;
-    u.onend = u.onerror = () => { if (--left === 0) end(); };
-    synth.speak(u);
-  });
-  // Safari sometimes never reports the end: watch `speaking`, and cap by length
+  const parts = chunks(text); let left = parts.length;
+  parts.forEach(p => { const u = utter(p.trim()); u.onend = u.onerror = () => { if (--left === 0) end(); }; synth.speak(u); });
   let quiet = 0;
   const poll = setInterval(() => { if (!synth.speaking && !synth.pending) { if (++quiet >= 2) end(); } else quiet = 0; }, 400);
   const cap = setTimeout(end, 2500 + text.length * 75);
 }
+function speak(m, btn) {   // the "Listen" button on a reply
+  const synth = window.speechSynthesis;
+  const reset = () => document.querySelectorAll('[data-act=speak] .lbl').forEach(l => l.textContent = 'Listen');
+  if (S.speaking === m.id) { synth.cancel(); S.speaking = null; reset(); return; }
+  reset(); S.speaking = m.id; btn.querySelector('.lbl').textContent = 'Stop';
+  speakText(plainText(m.text), () => { if (S.speaking === m.id) { S.speaking = null; reset(); } });
+}
+
 // called when a reply finishes
 function voiceAfterReply(bm) {
   if (!V.on) return;
-  const resume = () => { if (V.on && V.state === 'wait') setTimeout(() => V.on && V.state === 'wait' && listen(false), isIOS ? 600 : 250); };
-  if (P.voiceSpeak && !bm.error && bm.text) { micState('wait'); speakText(plainText(bm.text), resume); }
-  else resume();
+  const resume = () => {
+    if (!V.on || V.state !== 'wait') return;
+    if (V.rec && !V.narr) { micState('listen'); return; }   // you already interrupted: keep listening
+    V.narr = null; setTimeout(() => V.on && V.state === 'wait' && listen(false), isIOS ? 600 : 250);
+  };
+  if (P.voiceSpeak && !bm.error && bm.text) {
+    micState('wait');
+    const text = plainText(bm.text);
+    speakText(text, resume);
+    // talk over Alfred to interrupt (desktop/Android; iPhone can't listen while speaking, so tap 🎤 there)
+    if (!isIOS) setTimeout(() => { if (V.on && V.state === 'wait' && speechSynthesis.speaking) listen(false, text); }, 400);
+  } else resume();
 }
 (function setupVoice() {
   const btn = $('micBtn'); if (!btn) return;
@@ -1358,10 +1427,10 @@ function voiceAfterReply(bm) {
   btn.addEventListener('click', () => {
     if (V.on && V.state === 'listen') {
       const t = input.value.trim();
-      if (t && t !== V.base.trim()) { dropRec(); V.misses = 0; micState('wait'); sendForm(); return; }   // tap = "I'm done, send it"
+      if (t && t !== V.base.trim()) { dropRec(); V.misses = 0; micState('wait'); V.dbg.sent = (V.dbg.sent || 0) + 1; sendForm(); return; }   // tap = "send it"
       endVoice(); if (t) saveDraft(); return;
     }
-    if (V.on && (V.state === 'wait' || V.state === 'ready')) {   // interrupt Alfred / reply after a pause
+    if (V.on && (V.state === 'wait' || V.state === 'ready')) {
       if (S.controller) { toast('Alfred is still answering. Tap again when he’s done, or press Stop.'); return; }
       try { speechSynthesis.cancel(); } catch {}
       V.misses = 0; listen(true); return;
@@ -1372,6 +1441,17 @@ function voiceAfterReply(bm) {
     listen(true);
   });
 })();
+
+/* ----- voice settings ----- */
+function renderVoicePicker() {
+  const sel = $('voicePick'); if (!sel || !('speechSynthesis' in window)) return;
+  const l = voiceList(), cur = pickVoice();
+  sel.innerHTML = l.length ? l.slice(0, 40).map(v => `<option value="${esc(v.name)}"${cur && v.name === cur.name ? ' selected' : ''}>${esc(v.name.replace(/\s*\(.*?\)\s*$/, m => m))}${voiceScore(v) >= 45 ? ' ★' : ''}</option>`).join('') : '<option>System default</option>';
+}
+try { speechSynthesis.addEventListener?.('voiceschanged', renderVoicePicker); } catch {}
+$('voicePick')?.addEventListener('change', e => { P.voiceName = e.target.value; saveP('voiceName'); });
+$('voicePreview')?.addEventListener('click', () => speakText('Hello! I’m Alfred. This is how I’ll sound when I read my answers to you.'));
+$('voiceDebugOn')?.addEventListener('change', e => { P.voiceDebug = e.target.checked; saveP('voiceDebug'); vdbg({}); });
 
 /* ================= "PC is asleep" mode =================
    When the home PC is off, messages are kept in the chat and sent by themselves once it answers again. */
@@ -1553,21 +1633,6 @@ function plainText(md) {
     .replace(/(\*\*|__|~~|`)/g, '').replace(/(^|\s)[*_](\S[^*_]*\S|\S)[*_](?=\s|$|[.,!?])/g, '$1$2')
     .replace(/^\|?[-:| ]+\|?$/gm, '').replace(/\|/g, ', ')
     .replace(/\n{3,}/g, '\n\n').trim();
-}
-function speak(m, btn) {
-  const synth = window.speechSynthesis;
-  if (S.speaking === m.id) { synth.cancel(); S.speaking = null; btn.querySelector('.lbl').textContent = 'Listen'; return; }
-  synth.cancel();
-  document.querySelectorAll('[data-act=speak] .lbl').forEach(l => l.textContent = 'Listen');
-  const text = plainText(m.text); if (!text) return;
-  // speak in chunks: some browsers stop long utterances after ~15 s
-  const parts = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g)?.reduce((a, p) => { if (a.length && (a[a.length - 1] + p).length < 220) a[a.length - 1] += p; else a.push(p); return a; }, []) || [text];
-  S.speaking = m.id; btn.querySelector('.lbl').textContent = 'Stop';
-  parts.filter(p => p.trim()).forEach((p, i, arr) => {
-    const u = new SpeechSynthesisUtterance(p.trim()); u.lang = document.documentElement.lang || navigator.language || 'en-US'; u.rate = 1.02;
-    if (i === arr.length - 1) u.onend = () => { if (S.speaking === m.id) { S.speaking = null; document.querySelectorAll('[data-act=speak] .lbl').forEach(l => l.textContent = 'Listen'); } };
-    synth.speak(u);
-  });
 }
 
 /* ================= text size ================= */

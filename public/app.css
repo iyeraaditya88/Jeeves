@@ -463,3 +463,5 @@ html[data-size="xl"] #thread { font-size: 19.5px; }
 .round.mic.vready { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); animation: micReady 1.6s ease-in-out infinite; }
 @keyframes micReady { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .round.mic.vready { animation: none; } }
+.voice-dbg { max-width: var(--maxw); margin: 0 auto 6px; padding: 6px 10px; border-radius: 10px; background: #111; color: #9fef9f; font: 11.5px/1.4 ui-monospace, Menlo, monospace; word-break: break-word; }
+.voice-dbg[hidden] { display: none; }
