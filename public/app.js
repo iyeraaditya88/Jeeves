@@ -382,9 +382,23 @@ function nowString() {
   const d = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return d.toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) + ` (${tz})`;
 }
+// Questions about anything that changes get a web search automatically, even with Web off.
+const FRESH_RE = new RegExp([
+  String.raw`\b(this|current|coming|next|last) (season|year|week|month|weekend|quarter|term|election)\b`,
+  String.raw`\b(today|tonight|tomorrow|yesterday|right now|nowadays|these days|currently|at the moment|so far)\b`,
+  String.raw`\b(latest|recent|recently|newest|upcoming|breaking|news|headlines|announced|just released)\b`,
+  String.raw`\b(price of|prices of|how much (is|does|are)|stock price|share price|exchange rate|weather|forecast|scores?|standings|league table|points table|fixtures?|(match|game|election|exam|race) results?|results of|who won|winner of|rankings?|transfers?|squad|roster|lineup|playing xi)\b`,
+  String.raw`\b(ceo|president|prime minister|chief minister|coach|manager|captain|owner|chairman)\b`,
+  String.raw`\b(still|anymore|any more|is .{1,40} (alive|open|available|playing|retired))\b`,
+  String.raw`\b(20(2[5-9]|3\d))\b`,
+].join('|'), 'i');
+const needsWeb = text => !!text && FRESH_RE.test(text);
+
 function systemPrompt(web) {
   const base = (P.system || '').trim();
   let s = `You are Alfred, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.
+
+Your training data ends around 2025, so it is out of date for anything that changes: who plays for or runs something, scores, standings, prices, releases, news, laws, rankings and anyone's current role. When the tavily_search tool is available, search before answering such questions. When it isn't, answer from what you know but say plainly that it is as of your training data (around 2025) and may have changed, and suggest turning on Web. Never present remembered facts as current, and never invent recent events, stats or quotes.
 
 Photo editing: you can't output images, but this app edits the user's photos for you. When asked to edit, adjust, filter, restyle, crop, rotate or fix a photo, reply with one or two sentences about the look, then a fenced code block whose language is photo-edit, containing JSON with any of these keys: exposure, contrast, highlights, shadows, saturation, warmth, tint (each -100 to 100; saturation -100 = black and white; warmth + is warmer; tint + is magenta), fade, sepia, vignette, grain, sharpen (each 0 to 100), rotate (90, 180 or 270), flip ("h" or "v"), crop ("1:1", "4:5", "3:4", "4:3", "3:2", "16:9" or "9:16"), image (which photo in this chat, 1 = first; omit for the latest). Use moderate values, usually within ±40. Example:
 \`\`\`photo-edit
@@ -501,7 +515,7 @@ input.addEventListener('keydown', e => {
   if (e.key === 'Escape' && S.controller) stopGen();
 });
 function setWeb(on) { P.web = on; saveP('web'); const c = $('webChip'); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); }
-$('webChip').addEventListener('click', () => { setWeb(!P.web); toast(P.web ? '🌐 Web search on' : 'Web search off', '', 1400); });
+$('webChip').addEventListener('click', () => { setWeb(!P.web); toast(P.web ? '🌐 Always search the web' : '🌐 Auto: searches when a question needs current info', '', 2200); });
 function setThink(on) { P.think = on; saveP('think'); const c = $('thinkChip'); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); }
 $('thinkChip').addEventListener('click', () => { setThink(!P.think); toast(P.think ? '💡 Think mode: slower, more careful answers' : '⚡ Quick mode: fast answers', '', 1800); });
 $('form').addEventListener('submit', e => {
@@ -548,7 +562,8 @@ function send(text, atts) {
     return o;
   });
   const payload = buildInput(text, atts);
-  S.inputs.set(um.id, { payload, web: P.web });
+  const web = P.web || needsWeb(text);
+  S.inputs.set(um.id, { payload, web });
   c.messages.push(um); c.updated = Date.now();
   $('welcome').hidden = true; $('title').textContent = c.title;
   const prevBot = $('thread').querySelector('.msg.bot:last-child');
@@ -556,7 +571,7 @@ function send(text, atts) {
   $('thread').querySelectorAll('.msg.bot.anchor').forEach(n => { n.classList.remove('anchor'); n.style.minHeight = ''; });
   $('thread').appendChild(userEl(um));
   renderChatList(); saveChats();
-  runTurn(c, um, payload, P.web);
+  runTurn(c, um, payload, web);
 }
 async function runTurn(c, um, payload, web, isRetryFresh = false) {
   const bm = { id: uid(), role: 'bot', text: '', think: '', tools: [], ts: Date.now() };
@@ -700,7 +715,7 @@ function regenerate(c, botIdx) {
   let saved = S.inputs.get(um.id);
   if (!saved) {
     if (um.atts?.length) { toast('Attachments from earlier sessions can’t be re-sent. Attach them again.', 'err', 4500); return; }
-    saved = { payload: um.text, web: P.web };
+    saved = { payload: um.text, web: P.web || needsWeb(um.text) };
   }
   c.messages.splice(botIdx); c.prevId = um.ctxBefore;
   [...$('thread').children].slice(botIdx).forEach(x => x.remove());
