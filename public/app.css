@@ -305,3 +305,14 @@ dialog::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur(2px)
 @media (hover: none) { .u-actions { opacity: 1; } }
 
 .brand .logo img, .msg .ava img, .welcome .big img { width: 100%; height: 100%; display: block; }
+
+/* ---- calm streaming ---- */
+.md .settled > :first-child, .md .tail > :first-child { margin-top: 0; }
+.md .settled:empty + .tail > :first-child { margin-top: 0; }
+.md .tail > :last-child { margin-bottom: 0; }
+.md .fresh { animation: blockIn .28s ease-out both; }
+@keyframes blockIn { from { opacity: .25; } to { opacity: 1; } }
+.msg.bot .content { min-height: 1.6em; }
+.msg.bot.anchor { scroll-margin-top: 12px; }
+.steps .think .inner { overscroll-behavior: contain; }
+@media (prefers-reduced-motion: reduce) { .md .fresh { animation: none; } .cursor::after { animation: none; } }

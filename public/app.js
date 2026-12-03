@@ -255,6 +255,7 @@ function paintSteps(el, m, live) {
     const label = running ? `Searching${t.query ? ` “${esc(t.query)}”` : ''}…` : `Searched “${esc(t.query || 'the web')}” · ${t.sources.length} source${t.sources.length === 1 ? '' : 's'}`;
     html += `<details class="step${running ? ' live' : ''}" data-tool="${k}"${openAttr}><summary><span>🔍</span><span class="lbl">${label}</span>${running ? '' : '<span class="chev">▶</span>'}</summary>${running ? '' : `<div class="src-list">${t.sources.map(srcChip).join('')}</div>`}</details>`;
   }
+  if (steps.dataset.sig === html) return; steps.dataset.sig = html;
   steps.innerHTML = html;
   const inner = steps.querySelector('.think .inner'); if (inner && live) inner.scrollTop = inner.scrollHeight;
 }
@@ -270,8 +271,8 @@ function paintBot(el, m, live, isLast) {
     content.innerHTML = stepLive ? '' : '<span class="typing" aria-label="Jeeves is typing"><i></i><i></i><i></i></span>';
     extra.innerHTML = '';
   } else {
-    content.innerHTML = md(m.text);
-    if (live) content.lastElementChild?.classList.add('cursor');
+    if (live) paintLive(content, m.shown ?? m.text);
+    else { content.innerHTML = md(m.text); delete content.dataset.done; }
     const srcs = []; const seen = new Set();
     (m.tools || []).forEach(t => (t.sources || []).forEach(s => { const d = domainOf(s.url); if (!seen.has(d)) { seen.add(d); srcs.push(s); } }));
     extra.innerHTML = !live && srcs.length ? `<div class="src-list" style="padding:2px 0 0">${srcs.slice(0, 6).map(srcChip).join('')}</div>` : '';
@@ -289,9 +290,54 @@ function paintBot(el, m, live, isLast) {
     ${isLast ? `<button class="act" data-act="regen" title="Regenerate">${ICON.redo}<span class="lbl">Retry</span></button>` : ''}
     ${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}`;
 }
+/* Streaming render: blocks that are complete (followed by a blank line, outside a code fence)
+   are parsed once and appended with a soft fade; only the block being written is re-rendered. */
+function splitSettled(t) {
+  let i = t.lastIndexOf('\n\n');
+  while (i > 0) {
+    const fences = (t.slice(0, i).match(/^\s*(```|~~~)/gm) || []).length;
+    if (fences % 2 === 0) return i + 2;
+    i = t.lastIndexOf('\n\n', i - 1);
+  }
+  return 0;
+}
+function tidyTail(t) {
+  // hold back a half-typed table row or fence line, and close dangling emphasis/code so raw markers never flash
+  const lines = t.split('\n'); const last = lines[lines.length - 1];
+  if (/^\s*\|/.test(last) || /^\s*(`{1,3}|~{1,3})\s*\w*$/.test(last) || /^\s*[-*+]\s*$/.test(last) || /^\s*#+\s*$/.test(last)) lines.pop();
+  t = lines.join('\n');
+  const inFence = ((t.match(/^\s*(```|~~~)/gm) || []).length) % 2 === 1;
+  if (inFence) return t + '\n```';
+  if (((t.match(/`/g) || []).length) % 2) t += '`';
+  if (((t.match(/\*\*/g) || []).length) % 2) t += '**';
+  t = t.replace(/\[[^\]]*$|\[[^\]]*\]\([^)]*$/, m => m.replace(/^\[|\]\(.*$/g, ''));
+  return t;
+}
+function paintLive(content, text) {
+  let settled = content.querySelector(':scope > .settled'), tail = content.querySelector(':scope > .tail');
+  if (!settled) { content.innerHTML = '<div class="settled"></div><div class="tail"></div>'; settled = content.firstChild; tail = content.lastChild; content.dataset.done = '0'; }
+  const cut = splitSettled(text), done = +content.dataset.done;
+  if (cut > done) {
+    const tmp = document.createElement('div'); tmp.innerHTML = md(text.slice(done, cut));
+    for (const n of [...tmp.children]) { n.classList.add('fresh'); settled.appendChild(n); }
+    content.dataset.done = String(cut);
+  }
+  const html = md(tidyTail(text.slice(Math.max(cut, done))));
+  if (tail.dataset.html !== html) { tail.dataset.html = html; tail.innerHTML = html; tail.lastElementChild?.classList.add('cursor'); }
+}
 function docIcon(name) { const e = (name.split('.').pop() || '').toLowerCase(); return { pdf: '📕', docx: '📘', doc: '📘', pptx: '📙', ppt: '📙', csv: '📊' }[e] || '📄'; }
 
 /* ---------------- scrolling ---------------- */
+// Put the new question at the top of the view and give the reply room to grow under it,
+// so the reader stays put while text streams in (no auto-scrolling).
+function anchorTurn(botNode) {
+  const userNode = botNode.previousElementSibling; if (!userNode) return;
+  const room = scroller.clientHeight - userNode.offsetHeight - 40;
+  botNode.classList.add('anchor'); botNode.style.minHeight = Math.max(0, room) + 'px';
+  const top = userNode.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 12;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  scroller.scrollTo({ top, behavior: reduce ? 'auto' : 'smooth' });
+}
 const scroller = $('scroller');
 function scrollBottom(force) { if (force || S.stick) scroller.scrollTop = scroller.scrollHeight; }
 function updateToBottom() {
@@ -491,8 +537,8 @@ function send(text, atts) {
   $('welcome').hidden = true; $('title').textContent = c.title;
   const prevBot = $('thread').querySelector('.msg.bot:last-child');
   if (prevBot) { const m = c.messages.find(x => x.id === prevBot.dataset.id); if (m) paintBot(prevBot, m, false, false); }
+  $('thread').querySelectorAll('.msg.bot.anchor').forEach(n => { n.classList.remove('anchor'); n.style.minHeight = ''; });
   $('thread').appendChild(userEl(um));
-  S.stick = true; scrollBottom(true);
   renderChatList(); saveChats();
   runTurn(c, um, payload, P.web);
 }
@@ -500,7 +546,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
   const bm = { id: uid(), role: 'bot', text: '', think: '', tools: [], ts: Date.now() };
   c.messages.push(bm);
   const el = botEl(bm, true); $('thread').appendChild(el); paintBot(el, bm, true, true);
-  scrollBottom(); setStatus('busy', 'Thinking…');
+  anchorTurn(el); setStatus('busy', 'Thinking…');
 
   const ctx = isRetryFresh ? null : um.ctxBefore;
   let input = payload;
@@ -517,7 +563,22 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
 
   S.controller = new AbortController(); updateSend();
   const t0 = performance.now(); let thinkStart = 0, raf = 0, cur = null;
-  const repaint = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; paintBot(el, bm, true, true); scrollBottom(); }); };
+  bm.shown = ''; let shownF = 0, last = 0, drained = null;
+  const tick = now => {
+    raf = 0; const dt = last ? Math.min(64, now - last) : 16; last = now;
+    const backlog = bm.text.length - shownF;
+    if (backlog > 0) {
+      // ~45 chars/s minimum, speeding up smoothly when we fall behind so we never lag far
+      shownF = Math.min(bm.text.length, shownF + Math.max(0.045 * dt, backlog * 0.12 * dt / 16));
+      let n = Math.floor(shownF);
+      const sp = bm.text.lastIndexOf(' ', n); if (n < bm.text.length && sp > n - 12 && sp > bm.shown.length) n = sp; // end on a word
+      bm.shown = bm.text.slice(0, n);
+    }
+    paintBot(el, bm, true, true); updateToBottom();
+    if (bm.shown.length < bm.text.length) raf = requestAnimationFrame(tick); else { last = 0; if (drained) { drained(); drained = null; } }
+  };
+  const repaint = () => { if (!raf) raf = requestAnimationFrame(tick); };
+  const drain = () => bm.shown.length >= bm.text.length ? null : new Promise(r => { drained = r; repaint(); setTimeout(r, 1500); });
   try {
     const r = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json, signal: S.controller.signal });
     if (!r.ok) {
@@ -566,12 +627,14 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
         }
       }
     }
+    const d = drain(); if (d) await d;
     if (!bm.text && !bm.error) bm.error = 'No answer came back. Try again, or raise "Max reply length" in Settings.';
   } catch (e) {
     if (e.name === 'AbortError') { bm.meta = { ...(bm.meta || {}), stopped: true }; if (!bm.text) bm.text = '_Stopped._'; }
     else if (e.message !== 'Signed out') bm.error = /fetch|network/i.test(e.message) ? 'Connection lost. Check your internet and try again.' : e.message;
   }
   if (raf) cancelAnimationFrame(raf);
+  delete bm.shown;
   bm.thinkDone = true; if (bm.think && !bm.thinkSecs) bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000));
   bm.meta = { ...(bm.meta || {}), secs: ((performance.now() - t0) / 1000).toFixed(1) };
   bm.tools = bm.tools.filter(t => t.status === 'ok' || t.status === 'fail');
@@ -581,7 +644,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
 function finish(c) {
   S.controller = null; updateSend(); c.updated = Date.now(); saveChats(); renderChatList();
   setStatus(S.models.length ? 'ok' : 'bad', S.models.length ? shortModel(P.model) : 'Offline');
-  scrollBottom(); updateToBottom();
+  updateToBottom();
 }
 function stopGen() { if (S.controller) S.controller.abort(); }
 function parseSources(output) {
