@@ -1,12 +1,12 @@
 /* ================= Alfred chat client ================= */
 'use strict';
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
 const MAX_IMG = 1024, MAX_FRAME = 768, THUMB = 200;
 const ICON = {
+  expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>',
   speak: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/></svg>',
   share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 012-2h9"/></svg>',
@@ -30,7 +30,7 @@ const prefs = {
 };
 const P = {
   model: prefs.get('model', ''), system: prefs.get('system', ''), think: prefs.get('think', false) === true,
-  temp: prefs.get('temp', 0.7), textSize: prefs.get('textSize', 'm'), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
+  temp: prefs.get('temp', 0.7), folder: prefs.get('folder', ''), textSize: prefs.get('textSize', 'm'), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
   showThink: prefs.get('showThink', true), notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
   theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
 };
@@ -63,96 +63,6 @@ async function copyText(text, btn) {
   else toast('Copied', 'ok', 1500);
 }
 
-/* ---------------- markdown ---------------- */
-function fmt(t) { // t is already HTML-escaped
-  return t
-    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '<strong>$1</strong>')
-    .replace(/__(?=\S)(.+?)(?<=\S)__/g, '<strong>$1</strong>')
-    .replace(/(^|[^*\w])\*(?=\S)(.+?)(?<=\S)\*(?!\w)/g, '$1<em>$2</em>')
-    .replace(/(^|[^_\w])_(?=\S)(.+?)(?<=\S)_(?!\w)/g, '$1<em>$2</em>')
-    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '<del>$1</del>');
-}
-function inlineText(t) {
-  const links = [];
-  t = t.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, l, u) => { links.push([l, u]); return `\u0001${links.length - 1}\u0001`; });
-  t = esc(t);
-  t = t.replace(/(^|[\s(>])(https?:\/\/[^\s<)"]*[^\s<)".,;:!?'])/g, (_, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener noreferrer">${u.replace(/^https?:\/\/(www\.)?/, '')}</a>`);
-  t = fmt(t);
-  return t.replace(/\u0001(\d+)\u0001/g, (_, i) => { const [l, u] = links[i]; return `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${fmt(esc(l))}</a>`; });
-}
-function inline(s) {
-  return String(s).split(/(`[^`\n]+`)/).map((p, i) => i % 2 ? `<code>${esc(p.slice(1, -1))}</code>` : inlineText(p)).join('');
-}
-function md(src) {
-  const lines = String(src || '').replace(/\r\n/g, '\n').split('\n');
-  const out = []; let i = 0;
-  const listRe = /^(\s*)([-*+•]|\d+[.)])\s+(.*)$/;
-  const isBreak = l => /^(#{1,6}\s|```|~~~|>|\s*([-*+•]|\d+[.)])\s|\|)/.test(l.trim() ? l : '') || /^(-{3,}|\*{3,}|_{3,})$/.test(l.trim());
-  while (i < lines.length) {
-    const line = lines[i], t = line.trim();
-    if (!t) { i++; continue; }
-    let m;
-    if ((m = t.match(/^(```|~~~)\s*([\w+#.-]*)/))) {
-      const fence = m[1], lang = m[2] || ''; const code = []; i++;
-      while (i < lines.length && !lines[i].trim().startsWith(fence)) code.push(lines[i++]);
-      i++;
-      if (lang === 'memory') { out.push(`<div class="mem-slot" data-spec="${esc(code.join('\n'))}"></div>`); continue; }
-      if (lang === 'photo-edit') { out.push(`<div class="pe-slot" data-spec="${esc(code.join('\n'))}"></div>`); continue; }
-      out.push(`<div class="code"><div class="bar"><span>${esc(lang || 'code')}</span><button class="act copy-code" type="button" aria-label="Copy code">${ICON.copy}<span class="lbl">Copy</span></button></div><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
-      continue;
-    }
-    if ((m = t.match(/^(#{1,6})\s+(.*?)\s*#*$/))) { const n = Math.min(4, m[1].length); out.push(`<h${n}>${inline(m[2])}</h${n}>`); i++; continue; }
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { out.push('<hr>'); i++; continue; }
-    if (t.startsWith('>')) {
-      const q = [];
-      while (i < lines.length && lines[i].trim().startsWith('>')) q.push(lines[i++].trim().replace(/^>\s?/, ''));
-      out.push(`<blockquote>${md(q.join('\n'))}</blockquote>`); continue;
-    }
-    if (t.startsWith('|') && /^\|?\s*:?-{2,}/.test((lines[i + 1] || '').trim())) {
-      const rows = [];
-      while (i < lines.length && lines[i].trim().startsWith('|')) {
-        const r = lines[i].trim();
-        if (!/^\|?[\s:|-]+$/.test(r)) rows.push(r.replace(/^\||\|$/g, '').split('|').map(c => c.trim()));
-        i++;
-      }
-      const [head, ...body] = rows;
-      out.push(`<div class="table-wrap"><table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${head.map((_, j) => `<td>${inline(r[j] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
-      continue;
-    }
-    if (listRe.test(line)) {
-      const stack = []; let html = '';
-      while (i < lines.length) {
-        const l = lines[i];
-        if (!l.trim()) { // blank line: list continues only if the next line is a list item or indented
-          const nx = lines[i + 1] || '';
-          if (listRe.test(nx) || (/^\s{2,}\S/.test(nx) && stack.length)) { i++; continue; }
-          break;
-        }
-        const lm = l.match(listRe);
-        if (!lm) {
-          if (/^\s{2,}\S/.test(l) && stack.length) { html += '<br>' + inline(l.trim()); i++; continue; }
-          break;
-        }
-        const ind = lm[1].replace(/\t/g, '    ').length, ordered = /\d/.test(lm[2]), type = ordered ? 'ol' : 'ul';
-        while (stack.length && ind < stack[stack.length - 1].ind) html += `</li></${stack.pop().type}>`;
-        if (!stack.length || ind > stack[stack.length - 1].ind) {
-          const start = ordered && parseInt(lm[2], 10) !== 1 ? ` start="${parseInt(lm[2], 10)}"` : '';
-          html += `<${type}${start}>`; stack.push({ ind, type });
-        } else html += '</li>';
-        let item = lm[3], cls = '';
-        const task = item.match(/^\[( |x|X)\]\s+(.*)$/);
-        if (task) { cls = ' class="task"'; item = (task[1].trim() ? '☑︎ ' : '☐ ') + task[2]; }
-        html += `<li${cls}>` + inline(item); i++;
-      }
-      while (stack.length) html += `</li></${stack.pop().type}>`;
-      out.push(html); continue;
-    }
-    const para = [t]; i++;
-    while (i < lines.length && lines[i].trim() && !isBreak(lines[i])) para.push(lines[i++].trim());
-    out.push(`<p>${para.map(inline).join('<br>')}</p>`);
-  }
-  return out.join('');
-}
 
 /* ---------------- chats (stored per user on this device) ---------------- */
 const chatKey = () => `chats:${(S.user || 'anon').toLowerCase()}`;
@@ -175,7 +85,7 @@ function saveChats(now = false) {
 const curChat = () => S.chats.find(c => c.id === S.chatId) || null;
 function ensureChat() {
   let c = curChat();
-  if (!c) { c = { id: uid(), title: 'New chat', created: Date.now(), updated: Date.now(), prevId: null, messages: [] }; S.chats.unshift(c); S.chatId = c.id; }
+  if (!c) { c = { id: uid(), title: 'New chat', created: Date.now(), updated: Date.now(), prevId: null, messages: [] }; if (P.folder) c.folder = P.folder; S.chats.unshift(c); S.chatId = c.id; }
   return c;
 }
 function chatSnippet(c, q) {
@@ -194,6 +104,8 @@ function renderChatList() {
   const nav = $('chats');
   const q = (S.q || '').trim().toLowerCase();
   let visible = S.chats.filter(c => c.messages.length);
+  renderFolderBar(visible);
+  if (P.folder) visible = visible.filter(c => c.folder === P.folder);
   if (q) visible = visible.filter(c => c.title.toLowerCase().includes(q) || c.messages.some(m => stripMemory(m.text || '').toLowerCase().includes(q)));
   if (!visible.length) { nav.innerHTML = `<div class="empty">${q ? 'No chats match.' : 'Your chats will appear here.'}</div>`; return; }
   const day = 864e5, today = new Date(); today.setHours(0, 0, 0, 0);
@@ -211,7 +123,9 @@ function chatMenu(btn, id) {
   closeChatMenu();
   const c = S.chats.find(x => x.id === id); if (!c) return;
   const m = document.createElement('div'); m.className = 'ctx-menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = `<button data-cm="rename">✏️ Rename</button><button data-cm="pin">${c.pinned ? '📌 Unpin' : '📌 Pin to top'}</button><hr><button data-cm="delete" class="danger">🗑 Delete</button>`;
+  m.innerHTML = `<button data-cm="rename">✏️ Rename</button><button data-cm="pin">${c.pinned ? '📌 Unpin' : '📌 Pin to top'}</button><button data-cm="folder">📁 ${c.folder ? 'Move to another folder' : 'Move to folder'}</button>
+    ${c.shareId ? `<button data-cm="sharecopy">🔗 Copy share link</button><button data-cm="unshare">🚫 Stop sharing</button>` : `<button data-cm="share">🔗 Share read-only link</button>`}
+    <hr><button data-cm="delete" class="danger">🗑 Delete</button>`;
   document.body.appendChild(m);
   const r = btn.getBoundingClientRect(), mh = m.offsetHeight, mw = m.offsetWidth;
   m.style.top = Math.min(innerHeight - mh - 8, r.bottom + 4) + 'px';
@@ -225,6 +139,17 @@ function chatMenu(btn, id) {
     }
     if (a === 'pin') { c.pinned = !c.pinned; c.updated = Date.now(); saveChats(); renderChatList(); toast(c.pinned ? 'Pinned' : 'Unpinned', 'ok', 1200); }
     if (a === 'delete') deleteChat(id);
+    if (a === 'folder') {
+      const names = folderNames();
+      const t = prompt(`Folder name${names.length ? ` (yours: ${names.join(', ')})` : ''}.\nLeave empty to take it out of its folder.`, c.folder || P.folder || '');
+      if (t == null) return;
+      const v = t.replace(/\s+/g, ' ').trim().slice(0, 30);
+      if (v) c.folder = v; else delete c.folder;
+      c.updated = Date.now(); saveChats(); renderChatList(); toast(v ? `Moved to ${v}` : 'Removed from folder', 'ok', 1400);
+    }
+    if (a === 'share') shareChat(c);
+    if (a === 'sharecopy') copyShare(c);
+    if (a === 'unshare') unshareChat(c);
   });
   setTimeout(() => document.addEventListener('click', closeChatMenu, { once: true }), 0);
 }
@@ -351,6 +276,7 @@ function paintBot(el, m, live, isLast) {
   }
   foot.innerHTML = `${m.text ? `<button class="act" data-act="copy" title="Copy">${ICON.copy}<span class="lbl">Copy</span></button>
     <div class="dd"><button class="act" data-act="dl" aria-haspopup="menu" title="Download">${ICON.down}<span class="lbl">Download</span></button></div>
+    ${stripMemory(m.text).length > 1200 ? `<button class="act" data-act="panel" title="Open in side panel">${ICON.expand}<span class="lbl">Expand</span></button>` : ''}
     ${'speechSynthesis' in window ? `<button class="act" data-act="speak" title="Read aloud">${ICON.speak}<span class="lbl">${S.speaking === m.id ? 'Stop' : 'Listen'}</span></button>` : ''}
     ${navigator.share ? `<button class="act" data-act="share" title="Share">${ICON.share}<span class="lbl">Share</span></button>` : ''}` : ''}
     ${isLast ? `<button class="act" data-act="regen" title="Regenerate">${ICON.redo}<span class="lbl">Retry</span></button>` : ''}
@@ -792,6 +718,7 @@ function queryOf(args) { if (!args) return ''; if (typeof args === 'string') { t
 $('thread').addEventListener('click', async e => {
   const img = e.target.closest('.u-atts img'); if (img) { lightbox(img.src); return; }
   const cc = e.target.closest('.copy-code'); if (cc) { copyText(cc.closest('.code').querySelector('code').textContent, cc); return; }
+  const oc = e.target.closest('.open-code'); if (oc) { const box = oc.closest('.code'); openPanel({ title: box.querySelector('.bar span').textContent, code: box.querySelector('code').textContent, lang: box.querySelector('.bar span').textContent }); return; }
   const btn = e.target.closest('[data-act]'); if (!btn) return;
   const msgEl = btn.closest('.msg'), c = curChat(); if (!c || !msgEl) return;
   const idx = c.messages.findIndex(m => m.id === msgEl.dataset.id), m = c.messages[idx];
@@ -800,6 +727,7 @@ $('thread').addEventListener('click', async e => {
     case 'copy': copyText(stripMemory(m.text), btn); break;
     case 'copy-user': copyText(m.text || '', null); break;
     case 'speak': speak(m, btn); break;
+    case 'panel': openPanel({ title: c.title, md: stripMemory(m.text) }); break;
     case 'share': {
       const text = plainText(m.text);
       try { await navigator.share({ title: c.title, text }); } catch (err) { if (err.name !== 'AbortError') copyText(text, null); }
@@ -989,7 +917,8 @@ $('ncKbd').textContent = isMac ? '⌘⇧O' : 'Ctrl⇧O';
 addEventListener('keydown', e => {
   const mod = isMac ? e.metaKey : e.ctrlKey;
   if (mod && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat(); }
-  if (e.key === 'Escape') { closeDrawer(); closeDd(); $('meMenu').hidden = true; }
+  if (mod && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+  if (e.key === 'Escape') { closeDrawer(); closeDd(); $('meMenu').hidden = true; closeChatMenu(); if (!document.querySelector('dialog[open]')) closePanel(); }
   if (e.key === '/' && document.activeElement === document.body) { e.preventDefault(); input.focus(); }
 });
 
@@ -1575,3 +1504,96 @@ $('cam')?.addEventListener('change', () => { addFiles([...$('cam').files]); $('c
     mode = null; item = null;
   }, { passive: true });
 })();
+
+
+/* ================= folders ================= */
+const folderNames = () => [...new Set(S.chats.map(c => c.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+function renderFolderBar(visible) {
+  const bar = $('folderBar'), names = [...new Set(visible.map(c => c.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (P.folder && !names.includes(P.folder)) { P.folder = ''; saveP('folder'); }
+  if (!names.length) { bar.hidden = true; bar.innerHTML = ''; return; }
+  bar.hidden = false;
+  bar.innerHTML = [['', 'All'], ...names.map(n => [n, n])].map(([v, l]) => `<button type="button" class="fchip${P.folder === v ? ' on' : ''}" data-folder="${esc(v)}">${v ? '📁 ' : ''}${esc(l)}</button>`).join('');
+}
+$('folderBar').addEventListener('click', e => { const b = e.target.closest('[data-folder]'); if (!b) return; P.folder = b.dataset.folder; saveP('folder'); renderChatList(); });
+
+/* ================= share links ================= */
+const shareUrl = c => `${location.origin}/share.html?id=${c.shareId}`;
+const shareText = t => stripMemory(t || '').replace(/```photo-edit[\s\S]*?```/g, '_🎨 Photo edit applied in Alfred_');
+async function shareChat(c) {
+  if (!confirm('Create a read-only link to this chat?\n\nAnyone with the link can read it, including any photos in it. It shows the chat as it is right now. You can stop sharing any time.')) return;
+  try {
+    const body = { title: c.title, messages: c.messages.filter(m => !m.error && !m.queued).map(m => ({ role: m.role, text: m.role === 'user' ? m.text : shareText(m.text), atts: (m.atts || []).map(a => ({ kind: a.kind, name: a.name, thumb: a.thumb })) })) };
+    const r = await api('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not create the link');
+    c.shareId = j.id; c.updated = Date.now(); saveChats(); renderChatList(); copyShare(c);
+  } catch (e) { toast(e.message, 'err', 4000); }
+}
+async function copyShare(c) {
+  const url = shareUrl(c);
+  if (navigator.share && isTouch) { try { await navigator.share({ title: c.title, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  copyText(url, null); toast('Share link copied', 'ok', 2000);
+}
+async function unshareChat(c) {
+  if (!confirm('Stop sharing? The link will stop working for everyone.')) return;
+  try { await api(`/api/share?id=${encodeURIComponent(c.shareId)}`, { method: 'DELETE' }); } catch {}
+  delete c.shareId; c.updated = Date.now(); saveChats(); renderChatList(); toast('Link removed', 'ok', 1600);
+}
+
+/* ================= side panel ================= */
+let panelData = null;
+function openPanel(d) {
+  panelData = d; const p = $('panel');
+  $('pnTitle').textContent = d.code != null ? (d.lang || 'Code') : (d.title || 'Reply');
+  $('pnBody').className = 'pn-body' + (d.code != null ? ' is-code' : ' md');
+  $('pnBody').innerHTML = d.code != null ? `<pre><code>${esc(d.code)}</code></pre>` : md(d.md);
+  p.hidden = false; app.classList.add('with-panel'); $('pnBody').scrollTop = 0;
+}
+function closePanel() { if ($('panel').hidden) return; $('panel').hidden = true; app.classList.remove('with-panel'); panelData = null; }
+$('pnClose').addEventListener('click', closePanel);
+$('pnCopy').addEventListener('click', e => panelData && copyText(panelData.code ?? panelData.md, e.currentTarget));
+$('pnDl').addEventListener('click', () => {
+  if (!panelData) return;
+  const ext = { python: 'py', py: 'py', javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts', html: 'html', css: 'css', json: 'json', bash: 'sh', sh: 'sh', shell: 'sh', sql: 'sql', java: 'java', go: 'go', rust: 'rs', c: 'c', cpp: 'cpp', yaml: 'yaml', yml: 'yml', markdown: 'md', md: 'md' }[(panelData.lang || '').toLowerCase()] || (panelData.code != null ? 'txt' : 'md');
+  const text = panelData.code ?? panelData.md;
+  download(new Blob([text + '\n'], { type: 'text/plain' }), (panelData.code != null ? 'code' : docName(text)) + '.' + ext);
+});
+
+/* ================= command palette (⌘K / Ctrl+K) ================= */
+let palItems = [], palSel = 0;
+function palActions() {
+  return [
+    ['➕', 'New chat', () => newChat()],
+    ['⚙️', 'Settings', () => $('openSettings').click()],
+    ['🌐', P.web ? 'Web: switch to Auto' : 'Web: always search', () => $('webChip').click()],
+    ['💡', P.think ? 'Think: turn off' : 'Think: turn on', () => $('thinkChip').click()],
+    ['🌓', 'Switch theme', () => $('themeBtn').click()],
+    ['🔤', 'Text size: larger', () => { P.textSize = { s: 'm', m: 'l', l: 'xl', xl: 'xl' }[P.textSize] || 'l'; saveP('textSize'); applyTextSize(); }],
+    ['🔤', 'Text size: smaller', () => { P.textSize = { xl: 'l', l: 'm', m: 's', s: 's' }[P.textSize] || 'm'; saveP('textSize'); applyTextSize(); }],
+    ['📝', 'Saved prompts', () => openSettingsAt('promptsField')],
+    ['🧠', 'What Alfred remembers', () => openSettingsAt('memoryList')],
+    ['🛎️', 'Take the tour', () => maybeTour(true)],
+  ];
+}
+function openPalette() {
+  const d = $('palette'); if (d.open) return;
+  $('palInput').value = ''; palSel = 0; palRender(); d.showModal(); $('palInput').focus();
+}
+function palRender() {
+  const q = $('palInput').value.trim().toLowerCase();
+  const acts = palActions().filter(([, l]) => !q || l.toLowerCase().includes(q)).map(([i, l, fn]) => ({ icon: i, label: l, run: fn, kind: 'Action' }));
+  const chats = S.chats.filter(c => c.messages.length && (!q || c.title.toLowerCase().includes(q) || c.messages.some(m => (m.text || '').toLowerCase().includes(q))))
+    .sort((a, b) => b.updated - a.updated).slice(0, q ? 12 : 6).map(c => ({ icon: c.pinned ? '📌' : '💬', label: c.title, run: () => openChat(c.id), kind: c.folder || 'Chat' }));
+  palItems = q ? [...chats, ...acts] : [...acts.slice(0, 5), ...chats, ...acts.slice(5)];
+  palSel = Math.min(palSel, Math.max(0, palItems.length - 1));
+  $('palList').innerHTML = palItems.length ? palItems.map((it, i) => `<button type="button" class="pal-item${i === palSel ? ' on' : ''}" data-i="${i}"><span class="pi">${it.icon}</span><span class="pl">${esc(it.label)}</span><span class="pk">${esc(it.kind)}</span></button>`).join('') : '<div class="sl-empty">Nothing found</div>';
+  $('palList').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+}
+function palRun(i) { const it = palItems[i]; if (!it) return; $('palette').close(); it.run(); }
+$('palInput').addEventListener('input', () => { palSel = 0; palRender(); });
+$('palInput').addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); palSel = (palSel + (e.key === 'ArrowDown' ? 1 : -1) + palItems.length) % Math.max(1, palItems.length); palRender(); }
+  if (e.key === 'Enter') { e.preventDefault(); palRun(palSel); }
+});
+$('palList').addEventListener('click', e => { const b = e.target.closest('.pal-item'); if (b) palRun(+b.dataset.i); });
+$('palette').addEventListener('click', e => { if (e.target === $('palette')) $('palette').close(); });

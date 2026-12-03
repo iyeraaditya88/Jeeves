@@ -39,6 +39,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
       <input id="chatSearch" type="search" placeholder="Search chats" autocomplete="off" aria-label="Search chats">
     </div>
+    <div class="folder-bar" id="folderBar" hidden></div>
     <nav class="chats" id="chats"></nav>
     <div class="sb-foot">
       <button class="me" id="meBtn" aria-haspopup="menu">
@@ -124,6 +125,15 @@
       <div class="hint">Alfred runs on a home PC and can make mistakes. Check important info.</div>
     </footer>
   </main>
+  <aside class="panel" id="panel" hidden aria-label="Side panel">
+    <div class="pn-head">
+      <b id="pnTitle">Reply</b>
+      <button type="button" class="act" id="pnCopy" title="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 012-2h9"/></svg><span class="lbl">Copy</span></button>
+      <button type="button" class="act" id="pnDl" title="Download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span class="lbl">Download</span></button>
+      <button type="button" class="icon-btn" id="pnClose" aria-label="Close panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="pn-body" id="pnBody"></div>
+  </aside>
 </div>
 
 <div class="drop" id="drop" hidden><div><span>📎</span>Drop to attach<small>Photos, videos, PDF, Word, PowerPoint</small></div></div>
@@ -194,12 +204,18 @@
     </div>
   </div>
 </dialog>
+<dialog id="palette" class="palette" aria-label="Command palette">
+  <input id="palInput" type="text" placeholder="Search chats or type a command…" autocomplete="off" aria-label="Search chats or commands">
+  <div class="pal-list" id="palList"></div>
+  <div class="pal-hint">↑↓ to move · Enter to open · Esc to close</div>
+</dialog>
 <dialog id="tour" class="tour" aria-label="Welcome tour">
   <div class="tour-body"></div>
   <div class="tour-dots"></div>
   <div class="tour-btns"><button type="button" class="chip" data-tour="back">Back</button><button type="button" class="tour-skip" data-tour="skip">Skip</button><button type="button" class="tour-next" data-tour="next" autofocus>Next</button></div>
 </dialog>
 
+<script src="/md.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>
