@@ -7,6 +7,8 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
 const MAX_IMG = 1024, MAX_FRAME = 768, THUMB = 200;
 const ICON = {
+  speak: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 012-2h9"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
@@ -28,7 +30,7 @@ const prefs = {
 };
 const P = {
   model: prefs.get('model', ''), system: prefs.get('system', ''), think: prefs.get('think', false) === true,
-  temp: prefs.get('temp', 0.7), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
+  temp: prefs.get('temp', 0.7), textSize: prefs.get('textSize', 'm'), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
   showThink: prefs.get('showThink', true), notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
   theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
 };
@@ -348,7 +350,9 @@ function paintBot(el, m, live, isLast) {
     else if (m.meta.finish === 'length') meta.push('hit length limit');
   }
   foot.innerHTML = `${m.text ? `<button class="act" data-act="copy" title="Copy">${ICON.copy}<span class="lbl">Copy</span></button>
-    <div class="dd"><button class="act" data-act="dl" aria-haspopup="menu" title="Download">${ICON.down}<span class="lbl">Download</span></button></div>` : ''}
+    <div class="dd"><button class="act" data-act="dl" aria-haspopup="menu" title="Download">${ICON.down}<span class="lbl">Download</span></button></div>
+    ${'speechSynthesis' in window ? `<button class="act" data-act="speak" title="Read aloud">${ICON.speak}<span class="lbl">${S.speaking === m.id ? 'Stop' : 'Listen'}</span></button>` : ''}
+    ${navigator.share ? `<button class="act" data-act="share" title="Share">${ICON.share}<span class="lbl">Share</span></button>` : ''}` : ''}
     ${isLast ? `<button class="act" data-act="regen" title="Regenerate">${ICON.redo}<span class="lbl">Retry</span></button>` : ''}
     ${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}
     ${isLast && m.text && !m.error ? followUps(m) : ''}`;
@@ -795,6 +799,12 @@ $('thread').addEventListener('click', async e => {
   switch (btn.dataset.act) {
     case 'copy': copyText(stripMemory(m.text), btn); break;
     case 'copy-user': copyText(m.text || '', null); break;
+    case 'speak': speak(m, btn); break;
+    case 'share': {
+      const text = plainText(m.text);
+      try { await navigator.share({ title: c.title, text }); } catch (err) { if (err.name !== 'AbortError') copyText(text, null); }
+      break;
+    }
     case 'unqueue': {
       c.messages.splice(idx, 1); S.queued.delete(m.id); msgEl.remove();
       if (!input.value.trim() && m.text) { input.value = m.text; autosize(); updateSend(); saveDraft(); }
@@ -972,7 +982,7 @@ $('enterSend').addEventListener('change', () => { P.enterSend = $('enterSend').c
 $('maxTokens').addEventListener('input', () => { P.maxTokens = +$('maxTokens').value; saveP('maxTokens'); $('maxTokVal').textContent = `${P.maxTokens.toLocaleString()} tokens`; });
 $('model').addEventListener('change', () => { P.model = $('model').value; saveP('model'); setStatus('ok', shortModel(P.model)); const c = curChat(); if (c) c.prevId = null; toast('Model changed: starting fresh context'); });
 $('clearChats').addEventListener('click', () => { if (!confirm(SYNC?.on ? 'Delete all your chats on all your devices?' : 'Delete all your chats on this device?')) return; S.chats = []; saveChats(true); syncDelete(null, true); newChat(); dlg.close(); toast('All chats deleted', 'ok'); });
-segInit('tempSeg', 'temp', Number); segInit('framesSeg', 'frames', Number);
+segInit('tempSeg', 'temp', Number); segInit('framesSeg', 'frames', Number); segInit('sizeSeg', 'textSize'); $('sizeSeg').addEventListener('click', applyTextSize);
 
 /* ---------------- keyboard shortcuts ---------------- */
 $('ncKbd').textContent = isMac ? '⌘⇧O' : 'Ctrl⇧O';
@@ -1498,3 +1508,70 @@ function maybeTour(force = false) {
   draw(); d.showModal();
 }
 $('tourBtn').addEventListener('click', () => { $('meMenu').hidden = true; closeDrawer(); maybeTour(true); });
+
+
+/* ================= read aloud ================= */
+function plainText(md) {
+  return stripMemory(md || '')
+    .replace(/```photo-edit[\s\S]*?```/g, '')
+    .replace(/```[\s\S]*?```/g, ' (code omitted) ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '• ').replace(/^\s*>\s?/gm, '')
+    .replace(/(\*\*|__|~~|`)/g, '').replace(/(^|\s)[*_](\S[^*_]*\S|\S)[*_](?=\s|$|[.,!?])/g, '$1$2')
+    .replace(/^\|?[-:| ]+\|?$/gm, '').replace(/\|/g, ', ')
+    .replace(/\n{3,}/g, '\n\n').trim();
+}
+function speak(m, btn) {
+  const synth = window.speechSynthesis;
+  if (S.speaking === m.id) { synth.cancel(); S.speaking = null; btn.querySelector('.lbl').textContent = 'Listen'; return; }
+  synth.cancel();
+  document.querySelectorAll('[data-act=speak] .lbl').forEach(l => l.textContent = 'Listen');
+  const text = plainText(m.text); if (!text) return;
+  // speak in chunks: some browsers stop long utterances after ~15 s
+  const parts = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g)?.reduce((a, p) => { if (a.length && (a[a.length - 1] + p).length < 220) a[a.length - 1] += p; else a.push(p); return a; }, []) || [text];
+  S.speaking = m.id; btn.querySelector('.lbl').textContent = 'Stop';
+  parts.filter(p => p.trim()).forEach((p, i, arr) => {
+    const u = new SpeechSynthesisUtterance(p.trim()); u.lang = document.documentElement.lang || navigator.language || 'en-US'; u.rate = 1.02;
+    if (i === arr.length - 1) u.onend = () => { if (S.speaking === m.id) { S.speaking = null; document.querySelectorAll('[data-act=speak] .lbl').forEach(l => l.textContent = 'Listen'); } };
+    synth.speak(u);
+  });
+}
+
+/* ================= text size ================= */
+function applyTextSize() { document.documentElement.dataset.size = P.textSize || 'm'; }
+applyTextSize();
+
+/* ================= camera ================= */
+$('camBtn')?.addEventListener('click', () => $('cam').click());
+$('cam')?.addEventListener('change', () => { addFiles([...$('cam').files]); $('cam').value = ''; });
+
+/* ================= swipe gestures (touch) =================
+   Swipe right from the left edge opens the chat list; swipe left on it closes it.
+   Swipe a chat to the left to delete it. */
+(function swipes() {
+  if (!('ontouchstart' in window)) return;
+  let sx = 0, sy = 0, mode = null, item = null, dx = 0;
+  addEventListener('touchstart', e => {
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; dx = 0; item = null; mode = null;
+    const drawerOpen = app.classList.contains('drawer');
+    const ci = e.target.closest('.chat-item');
+    if (ci && drawerOpen) { mode = 'item'; item = ci; }
+    else if (!drawerOpen && sx < 28 && !e.target.closest('dialog')) mode = 'open';
+    else if (drawerOpen && e.target.closest('#sidebar, .scrim, #scrim')) mode = 'close';
+  }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (!mode) return;
+    const t = e.touches[0]; dx = t.clientX - sx; const dy = t.clientY - sy;
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 10) { if (item) item.style.transform = ''; mode = null; return; }
+    if (mode === 'item' && dx < 0) { item.style.transition = 'none'; item.style.transform = `translateX(${Math.max(dx, -110)}px)`; item.classList.toggle('swiping', dx < -60); }
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (mode === 'open' && dx > 60) openDrawer();
+    if (mode === 'close' && dx < -60) closeDrawer();
+    if (mode === 'item' && item) {
+      item.style.transition = ''; item.style.transform = ''; item.classList.remove('swiping');
+      if (dx < -80) { const id = item.dataset.id; setTimeout(() => deleteChat(id), 50); }
+    }
+    mode = null; item = null;
+  }, { passive: true });
+})();

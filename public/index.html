@@ -103,6 +103,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l9.2-9.2a3.7 3.7 0 015.2 5.2l-9.2 9.2a1.8 1.8 0 01-2.6-2.6l8.5-8.5"/></svg>
           </button>
           <input type="file" id="file" multiple hidden accept="image/*,video/*,.pdf,.docx,.pptx,.txt,.md,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+          <button type="button" class="round cam only-touch" id="camBtn" title="Take a photo" aria-label="Take a photo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          </button>
+          <input type="file" id="cam" hidden accept="image/*" capture="environment">
           <button type="button" class="chip" id="webChip" aria-pressed="false" title="Auto: Alfred searches the web when a question needs current info. Turn on to always search.">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>Web
           </button>
@@ -136,6 +140,12 @@
       <label for="system">Custom instructions</label>
       <textarea id="system" rows="3" placeholder="e.g. Answer briefly. I live in Bangalore. Use simple language."></textarea>
       <div class="help">Applies from your next new chat. Today's date and time are added automatically.</div>
+    </div>
+    <div class="field">
+      <div class="lab">Text size</div>
+      <div class="seg" id="sizeSeg">
+        <button data-v="s">Small</button><button data-v="m">Default</button><button data-v="l">Large</button><button data-v="xl">Larger</button>
+      </div>
     </div>
     <div class="field">
       <div class="lab">Style</div>

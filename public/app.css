@@ -420,3 +420,14 @@ dialog::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur(2px)
 .tour-next { height: 38px; padding: 0 18px; border-radius: 99px; border: 0; background: var(--accent); color: var(--on-accent, #fff); font: inherit; font-weight: 600; font-size: 14px; cursor: pointer; }
 .field input:not([type]), .field input[type=text] { width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); font: inherit; }
 #promptText { min-height: 60px; }
+
+/* ---- batch 3: text size, camera, swipe ---- */
+html[data-size="s"] #thread { font-size: 14px; }
+html[data-size="l"] #thread { font-size: 17.5px; }
+html[data-size="xl"] #thread { font-size: 19.5px; }
+.only-touch { display: none; }
+@media (hover: none) and (pointer: coarse) { .only-touch { display: grid; } }
+.round.cam { background: none; color: var(--muted); }
+.chat-item { transition: transform .2s ease; }
+.chat-item.swiping { background: var(--danger-soft); color: var(--danger); }
+.chat-item.swiping::after { content: "Delete"; position: absolute; right: -96px; top: 50%; transform: translateY(-50%); font-size: 13px; font-weight: 600; color: var(--danger); }
