@@ -48,6 +48,7 @@
       <div class="menu" id="meMenu" role="menu" hidden>
         <button id="openSettings">⚙️ <span>Settings</span></button>
         <a id="analyticsLink" href="/admin.html" hidden>📊 <span>Analytics</span></a>
+        <button id="tourBtn">🛎️ <span>Take the tour</span></button>
         <button id="themeBtn">🌓 <span id="themeLbl">Theme: System</span></button>
         <hr>
         <button id="logout" class="danger">↪ <span>Log out</span></button>
@@ -87,7 +88,13 @@
       <button class="to-bottom" id="toBottom" aria-label="Scroll to latest" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
       </button>
+      <div class="asleep" id="asleep" hidden role="status">
+        <span class="z" aria-hidden="true">😴</span>
+        <div><b>Alfred is napping.</b> The home PC looks asleep or offline. Keep writing if you like: your messages wait here and send by themselves when Alfred wakes up.</div>
+        <button type="button" id="wakeCheck">Check now</button>
+      </div>
       <form class="composer" id="form" autocomplete="off">
+        <div class="slash" id="slash" hidden role="listbox" aria-label="Prompts"></div>
         <div class="tray" id="tray"></div>
         <label class="sr" for="input">Message Alfred</label>
         <textarea id="input" rows="1" placeholder="Message Alfred…" enterkeyhint="send"></textarea>
@@ -159,11 +166,28 @@
       <span><b>Enter to send</b><br><span class="help">Off: Enter adds a new line</span></span>
       <input type="checkbox" id="enterSend">
     </div>
+    <div class="field switch">
+      <span><b>Notify me when a reply is ready</b><br><span class="help">Handy for long answers. On iPhone, works after adding Alfred to your Home Screen.</span></span>
+      <input type="checkbox" id="notifyOn">
+    </div>
+    <div class="field" id="promptsField">
+      <div class="lab">Saved prompts</div>
+      <div class="help">Type <b>/</b> in the message box to use them. They sync across your devices.</div>
+      <div id="promptList" style="display:grid;gap:6px;margin:8px 0"></div>
+      <input id="promptName" placeholder="Name, e.g. standup" maxlength="40" style="margin-bottom:6px">
+      <textarea id="promptText" rows="2" placeholder="Prompt text, e.g. Turn my notes into a short standup update:"></textarea>
+      <button class="chip" id="promptAdd" type="button" style="margin-top:6px">＋ Save prompt</button>
+    </div>
     <div class="field">
       <div class="lab">Your data</div>
       <button class="chip" id="clearChats" type="button">🗑 Delete all chats</button>
     </div>
   </div>
+</dialog>
+<dialog id="tour" class="tour" aria-label="Welcome tour">
+  <div class="tour-body"></div>
+  <div class="tour-dots"></div>
+  <div class="tour-btns"><button type="button" class="chip" data-tour="back">Back</button><button type="button" class="tour-skip" data-tour="skip">Skip</button><button type="button" class="tour-next" data-tour="next" autofocus>Next</button></div>
 </dialog>
 
 <script src="/app.js" defer></script>

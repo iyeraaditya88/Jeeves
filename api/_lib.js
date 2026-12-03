@@ -123,5 +123,10 @@ export function lms(path, init = {}) {
 
 export function upstreamError(e) {
   const hint = 'Could not reach LM Studio. Is the PC on, with LM Studio and Tailscale Funnel running?';
-  return json({ error: `${hint} (${e && e.message ? e.message : e})` }, 502);
+  return json({ error: `${hint} (${e && e.message ? e.message : e})`, offline: true }, 503);
+}
+// Tailscale Funnel answers 502/503/504 when the PC behind it is asleep or offline.
+export const OFFLINE_STATUSES = [502, 503, 504, 521, 522, 523, 524];
+export function offlineError() {
+  return json({ error: "Alfred's home PC is asleep or offline right now.", offline: true }, 503);
 }

@@ -19,7 +19,7 @@ const ICON = {
 /* ---------------- state ---------------- */
 const S = {
   user: null, isAdmin: false, maxOut: 8192, models: [], chats: [], chatId: null,
-  controller: null, attachments: [], nextAttId: 1, stick: true, inputs: new Map(), lastSent: null,
+  controller: null, attachments: [], nextAttId: 1, stick: true, inputs: new Map(), lastSent: null, queued: new Map(), asleep: false, prompts: [],
 };
 const prefs = {
   _k: k => `jeeves:${k}`,
@@ -29,7 +29,7 @@ const prefs = {
 const P = {
   model: prefs.get('model', ''), system: prefs.get('system', ''), think: prefs.get('think', false) === true,
   temp: prefs.get('temp', 0.7), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
-  showThink: prefs.get('showThink', true), memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
+  showThink: prefs.get('showThink', true), notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
   theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
 };
 const saveP = k => prefs.set(k, P[k]);
@@ -186,7 +186,7 @@ function chatSnippet(c, q) {
 function chatItem(c, q) {
   const snip = q && !c.title.toLowerCase().includes(q) ? chatSnippet(c, q) : '';
   const hl = t => q ? esc(t).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/&/g, '&amp;').replace(/</g, '&lt;'), 'gi'), m => `<mark>${m}</mark>`) : esc(t);
-  return `<div class="chat-item${c.id === S.chatId ? ' on' : ''}" data-id="${c.id}" role="button" tabindex="0"><span class="t">${c.pinned ? '<span class="pin" aria-label="Pinned">📌</span>' : ''}${hl(c.title)}${snip ? `<small class="snip">${hl(snip)}</small>` : ''}</span><button class="more" data-more="${c.id}" aria-label="Chat options" title="Options">⋯</button></div>`;
+  return `<div class="chat-item${c.id === S.chatId ? ' on' : ''}" data-id="${c.id}" role="button" tabindex="0"><span class="t">${c.pinned ? '<span class="pin" aria-label="Pinned">📌</span>' : ''}${c.messages.at(-1)?.queued ? '<span class="pin" title="Waiting to send">⏳</span>' : ''}${hl(c.title)}${snip ? `<small class="snip">${hl(snip)}</small>` : ''}</span><button class="more" data-more="${c.id}" aria-label="Chat options" title="Options">⋯</button></div>`;
 }
 function renderChatList() {
   const nav = $('chats');
@@ -239,6 +239,7 @@ function openChat(id) {
   saveDraft();
   S.chatId = id; S.inputs.clear(); loadDraft();
   renderThread(); renderChatList(); closeDrawer();
+  if (!S.asleep && S.models.length) setTimeout(() => sendQueuedIn(curChat()), 300);
   $('input').focus({ preventScroll: true });
 }
 function newChat() {
@@ -277,6 +278,7 @@ function userEl(m) {
     ${media.length ? `<div class="u-atts">${media.map(a => a.thumb ? `<div class="${a.kind === 'video' ? 'vid' : ''}"><img src="${a.thumb}" alt="${esc(a.name)}" data-full="${a.kind === 'image' ? 'thumb' : ''}">${a.kind === 'video' ? `<span>🎬 ${a.frames} frames</span>` : ''}</div>` : `<div class="doc-chip"><span class="ic">${a.kind === 'video' ? '🎬' : '🖼'}</span><div><div class="nm">${esc(a.name)}</div></div></div>`).join('')}</div>` : ''}
     ${docs.length ? `<div class="u-atts">${docs.map(a => `<div class="doc-chip"><span class="ic">${docIcon(a.name)}</span><div style="min-width:0"><div class="nm">${esc(a.name)}</div><div class="sub">${esc(a.sub || '')}</div></div></div>`).join('')}</div>` : ''}
     ${m.text ? `<div class="bubble">${esc(m.text)}</div>` : ''}
+    ${m.queued ? `<div class="q-badge">⏳ Waiting for Alfred to wake up · <button type="button" data-act="unqueue">Cancel</button></div>` : ''}
     <div class="u-actions">
       <button class="act" data-act="copy-user" aria-label="Copy message">${ICON.copy}</button>
       <button class="act" data-act="edit" aria-label="Edit message" title="Edit">${ICON.edit}</button>
@@ -417,7 +419,7 @@ async function loadModels() {
   try {
     const r = await api('/api/models');
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    if (!r.ok) throw Object.assign(new Error(d.error || 'HTTP ' + r.status), { offline: !!d.offline });
     S.models = (d.data || []).map(m => m.id);
     if (!S.models.length) throw new Error('No model is loaded on the PC right now.');
     if (!S.models.includes(P.model)) { P.model = S.models[0]; saveP('model'); }
@@ -425,8 +427,10 @@ async function loadModels() {
     $('modelField').hidden = S.models.length < 2;
     setStatus('ok', shortModel(P.model));
     $('status').title = `Connected · ${P.model}`;
+    if (S.asleep) wakeUp();
     return true;
   } catch (e) {
+    if (e.offline) { goAsleep(); return false; }
     setStatus('bad', 'Offline');
     $('status').title = e.message + ' (click to retry)';
     if (e.message !== 'Signed out') toast(/reach|PC|fetch/i.test(e.message) ? 'Alfred is offline: the home PC may be asleep. Try again later.' : e.message, 'err', 5000);
@@ -574,8 +578,9 @@ function updateSend() {
   b.disabled = busy || (!input.value.trim() && !S.attachments.some(a => a.ready));
   b.title = busy ? 'Waiting for attachments…' : '';
 }
-input.addEventListener('input', () => { autosize(); updateSend(); clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 300); });
+input.addEventListener('input', () => { autosize(); updateSend(); clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 300); slashUpdate(); });
 input.addEventListener('keydown', e => {
+  if (slashKey(e)) return;
   if (e.key === 'Enter' && !e.isComposing && ((P.enterSend && !e.shiftKey) || e.metaKey || e.ctrlKey)) { e.preventDefault(); $('form').requestSubmit(); }
   if (e.key === 'Escape' && S.controller) stopGen();
 });
@@ -631,6 +636,7 @@ function send(text, atts) {
   const payload = buildInput(text, atts);
   const web = P.web || needsWeb(text);
   S.inputs.set(um.id, { payload, web });
+  if (S.asleep) { um.queued = true; S.queued.set(um.id, { payload, web }); }
   c.messages.push(um); c.updated = Date.now();
   $('welcome').hidden = true; $('title').textContent = c.title;
   const prevBot = $('thread').querySelector('.msg.bot:last-child');
@@ -638,6 +644,7 @@ function send(text, atts) {
   $('thread').querySelectorAll('.msg.bot.anchor').forEach(n => { n.classList.remove('anchor'); n.style.minHeight = ''; });
   $('thread').appendChild(userEl(um));
   renderChatList(); saveChats();
+  if (um.queued) { toast('Saved. It will send by itself when Alfred wakes up.', '', 3500); updateToBottom(); return; }
   runTurn(c, um, payload, web);
 }
 async function runTurn(c, um, payload, web, isRetryFresh = false) {
@@ -659,6 +666,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
     paintBot(el, bm, false, true); finish(c); return;
   }
 
+  let queued = false;
   S.controller = new AbortController(); updateSend();
   const t0 = performance.now(); let thinkStart = 0, raf = 0, cur = null, firstAt = 0, wordAt = 0;
   bm.shown = ''; let shownF = 0, last = 0, drained = null;
@@ -680,7 +688,8 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
   try {
     const r = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json, signal: S.controller.signal });
     if (!r.ok) {
-      let msg = await r.text(); try { msg = JSON.parse(msg).error || msg; } catch {}
+      let msg = await r.text(), off = false; try { const j = JSON.parse(msg); msg = j.error || msg; off = !!j.offline; } catch {}
+      if (off) throw Object.assign(new Error(msg), { offline: true });
       if (body.reasoning && /reasoning/i.test(msg)) { // this model can't switch thinking on/off: stop sending it
         S.noReasonCtl = true; c.messages = c.messages.filter(m => m !== bm); el.remove(); S.controller = null;
         return runTurn(c, um, payload, web, isRetryFresh);
@@ -740,10 +749,16 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
     }
     if (!bm.text && !bm.error) bm.error = 'No answer came back. Try again, or raise "Max reply length" in Settings.';
   } catch (e) {
-    if (e.name === 'AbortError') { bm.meta = { ...(bm.meta || {}), stopped: true }; if (!bm.text) bm.text = '_Stopped._'; }
+    if (e.offline) queued = true;
+    else if (e.name === 'AbortError') { bm.meta = { ...(bm.meta || {}), stopped: true }; if (!bm.text) bm.text = '_Stopped._'; }
     else if (e.message !== 'Signed out') bm.error = /fetch|network/i.test(e.message) ? 'Connection lost. Check your internet and try again.' : e.message;
   }
   if (raf) cancelAnimationFrame(raf);
+  if (queued) {   // PC asleep: keep the question and send it when Alfred wakes
+    c.messages = c.messages.filter(m => m !== bm); el.remove();
+    um.queued = true; S.queued.set(um.id, { payload, web }); refreshUserEl(um);
+    finish(c); goAsleep(true); return;
+  }
   delete bm.shown;
   bm.thinkDone = true; if (bm.think && !bm.thinkSecs) bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000));
   bm.meta = { ...(bm.meta || {}), secs: ((performance.now() - t0) / 1000).toFixed(1) };
@@ -751,6 +766,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
   bm.tools = bm.tools.filter(t => t.status === 'ok' || t.status === 'fail');
   paintBot(el, bm, false, true);
   finish(c);
+  notifyDone(c, bm);
 }
 function finish(c) {
   S.controller = null; updateSend(); c.updated = Date.now(); saveChats(); renderChatList();
@@ -779,6 +795,11 @@ $('thread').addEventListener('click', async e => {
   switch (btn.dataset.act) {
     case 'copy': copyText(stripMemory(m.text), btn); break;
     case 'copy-user': copyText(m.text || '', null); break;
+    case 'unqueue': {
+      c.messages.splice(idx, 1); S.queued.delete(m.id); msgEl.remove();
+      if (!input.value.trim() && m.text) { input.value = m.text; autosize(); updateSend(); saveDraft(); }
+      c.updated = Date.now(); saveChats(); if (!c.messages.length) renderThread(); renderChatList(); break;
+    }
     case 'fu': {
       if (S.controller) return;
       if (input.value.trim() || S.attachments.length) { toast('Send or clear what you\'re typing first'); return; }
@@ -938,7 +959,7 @@ function segInit(id, key, cast = String) {
 }
 function openSettings() {
   $('meMenu').hidden = true; closeDrawer();
-  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
+  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
   $('maxTokens').max = S.maxOut; $('maxTokens').value = Math.min(P.maxTokens, S.maxOut); $('maxTokVal').textContent = `${(+$('maxTokens').value).toLocaleString()} tokens`;
   dlg.showModal();
 }
@@ -997,7 +1018,7 @@ addEventListener('keydown', e => {
   const h = new Date().getHours();
   $('hello').textContent = `${h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}, ${firstName(me.user)}`;
   loadChats(); S.chatId = null; renderChatList(); renderThread(); loadDraft(); pullChats();
-  loadModels(); loadMemory();
+  loadModels(); loadMemory(); loadPrompts(); setupSW(); maybeTour();
   if (!isTouch) input.focus();
 })();
 
@@ -1309,3 +1330,171 @@ function stopVoice() { if (rec) { try { rec.stop(); } catch {} } }
     try { rec.start(); btn.classList.add('rec'); btn.setAttribute('aria-pressed', 'true'); } catch { rec = null; }
   });
 })();
+
+
+/* ================= "PC is asleep" mode =================
+   When the home PC is off, messages are kept in the chat and sent by themselves once it answers again. */
+let wakeTimer = 0;
+function refreshUserEl(um) { const el = $('thread').querySelector(`.msg.user[data-id="${um.id}"]`); if (el) el.replaceWith(userEl(um)); }
+function goAsleep(fromChat = false) {
+  const first = !S.asleep; S.asleep = true;
+  setStatus('bad', 'Asleep'); $('status').title = "Alfred's home PC is asleep or offline. Click to check again.";
+  $('asleep').hidden = false; renderChatList(); updateToBottom();
+  if (first && fromChat) toast('Alfred is napping. Your message will send when he wakes up.', '', 4000);
+  clearInterval(wakeTimer); wakeTimer = setInterval(() => { if (document.visibilityState === 'visible' && !S.controller) loadModels(); }, 30000);
+}
+function wakeUp() {
+  S.asleep = false; clearInterval(wakeTimer); $('asleep').hidden = true;
+  const c = curChat(), waiting = c && c.messages.at(-1)?.queued;
+  toast(waiting ? 'Alfred is awake ☕ Sending your message…' : 'Alfred is awake ☕', 'ok', 2500);
+  renderChatList(); if (waiting) sendQueuedIn(c);
+}
+function sendQueuedIn(c) {
+  if (!c || S.controller || S.asleep) return;
+  const um = c.messages.at(-1); if (!um || um.role !== 'user' || !um.queued) return;
+  const saved = S.queued.get(um.id) || S.inputs.get(um.id) || (um.text ? { payload: um.text, web: P.web || needsWeb(um.text) } : null);
+  if (!saved) { toast('Attach your files again and resend: they were not kept after the page reloaded.', 'err', 5000); return; }
+  delete um.queued; S.queued.delete(um.id); refreshUserEl(um); saveChats(); renderChatList();
+  runTurn(c, um, saved.payload, saved.web);
+}
+$('wakeCheck').addEventListener('click', async () => { const b = $('wakeCheck'); b.disabled = true; b.textContent = 'Checking…'; const ok = await loadModels(); b.disabled = false; b.textContent = 'Check now'; if (!ok) toast('Still asleep. Will keep checking every 30 seconds.', '', 2500); });
+
+/* ================= "/" commands and saved prompts ================= */
+const BUILTIN_PROMPTS = [
+  { name: 'summarize', text: 'Summarize this in a few clear bullet points:\n\n' },
+  { name: 'explain', text: 'Explain this simply, like I am new to the topic:\n\n' },
+  { name: 'rewrite', text: 'Rewrite this to be clearer and friendlier, keeping my meaning:\n\n' },
+  { name: 'reply', text: 'Help me reply to this message. Keep it warm and brief:\n\n' },
+  { name: 'email', text: 'Draft a short, friendly email about: ' },
+  { name: 'translate', text: 'Translate this into English (or tell me which language you want):\n\n' },
+  { name: 'plan', text: 'Make a step-by-step plan for: ' },
+  { name: 'compare', text: 'Compare these options in a table, with a recommendation: ' },
+  { name: 'proscons', text: 'List the pros and cons of: ' },
+  { name: 'checklist', text: 'Turn this into a checklist I can tick off:\n\n' },
+];
+const allPrompts = () => [...S.prompts.map(p => ({ ...p, mine: true })), ...BUILTIN_PROMPTS.filter(b => !S.prompts.some(p => p.name === b.name))];
+let slashSel = 0, slashItems = [];
+async function loadPrompts() {
+  try { const j = await (await api('/api/prefs')).json(); if (Array.isArray(j.prompts)) S.prompts = j.prompts; } catch {}
+  renderPromptList();
+}
+async function savePrompts() {
+  try { const r = await api('/api/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompts: S.prompts }) }); const j = await r.json(); if (j.prompts) S.prompts = j.prompts; }
+  catch { toast('Could not save prompts', 'err'); }
+  renderPromptList();
+}
+function slashUpdate() {
+  const m = input.value.match(/^\/([\w-]*)$/), box = $('slash');
+  if (!m) { box.hidden = true; return; }
+  const q = m[1].toLowerCase();
+  slashItems = allPrompts().filter(p => p.name.includes(q)).sort((a, b) => (b.name.startsWith(q) - a.name.startsWith(q)));
+  slashSel = Math.min(slashSel, Math.max(0, slashItems.length - 1));
+  box.innerHTML = (slashItems.length ? slashItems.map((p, i) => `<button type="button" class="sl-item${i === slashSel ? ' on' : ''}" data-i="${i}"><b>/${esc(p.name)}</b>${p.mine ? '<em>saved</em>' : ''}<span>${esc(p.text.replace(/\s+/g, ' ').trim())}</span></button>`).join('')
+    : '<div class="sl-empty">No prompt by that name</div>') + `<button type="button" class="sl-manage" data-manage>✏️ Manage saved prompts</button>`;
+  box.hidden = false;
+}
+function slashPick(i) {
+  const p = slashItems[i]; if (!p) return;
+  input.value = p.text; $('slash').hidden = true; input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+  autosize(); updateSend(); saveDraft();
+}
+function slashKey(e) {
+  if ($('slash').hidden) return false;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); slashSel = (slashSel + (e.key === 'ArrowDown' ? 1 : -1) + slashItems.length) % Math.max(1, slashItems.length); slashUpdate(); return true; }
+  if ((e.key === 'Enter' || e.key === 'Tab') && slashItems.length) { e.preventDefault(); slashPick(slashSel); return true; }
+  if (e.key === 'Escape') { $('slash').hidden = true; return true; }
+  return false;
+}
+$('slash').addEventListener('mousedown', e => e.preventDefault());
+$('slash').addEventListener('click', e => {
+  if (e.target.closest('[data-manage]')) { $('slash').hidden = true; openSettingsAt('promptsField'); return; }
+  const b = e.target.closest('.sl-item'); if (b) slashPick(+b.dataset.i);
+});
+function renderPromptList() {
+  const box = $('promptList'); if (!box) return;
+  box.innerHTML = S.prompts.length ? S.prompts.map((p, i) => `<div class="mem-row"><span><b>/${esc(p.name)}</b> ${esc(p.text.slice(0, 90))}${p.text.length > 90 ? '…' : ''}</span><button type="button" class="mem-del" data-pdel="${i}" aria-label="Delete prompt">✕</button></div>`).join('')
+    : '<div class="help">No saved prompts yet. Built-in ones: ' + BUILTIN_PROMPTS.map(p => '/' + p.name).join(', ') + '.</div>';
+}
+$('promptList').addEventListener('click', e => { const d = e.target.closest('[data-pdel]'); if (d) { S.prompts.splice(+d.dataset.pdel, 1); savePrompts(); } });
+$('promptAdd').addEventListener('click', () => {
+  const name = $('promptName').value.trim().replace(/^\//, '').replace(/[^\w-]/g, '').toLowerCase(), text = $('promptText').value.trim();
+  if (!name || !text) { toast('Give the prompt a short name and some text', 'err'); return; }
+  S.prompts = S.prompts.filter(p => p.name !== name); S.prompts.unshift({ name, text: text + (/[:\n]$/.test(text) ? '' : ' ') });
+  $('promptName').value = ''; $('promptText').value = ''; savePrompts(); toast(`Saved. Type /${name} to use it.`, 'ok', 2200);
+});
+function openSettingsAt(id) { $('openSettings').click(); setTimeout(() => $(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 120); }
+
+/* ================= reply-ready notifications ================= */
+const BASE_TITLE = document.title;
+async function notifyDone(c, bm) {
+  if (document.visibilityState === 'visible') return;
+  document.title = '● Reply ready · ' + BASE_TITLE;
+  try { navigator.setAppBadge?.(1); } catch {}
+  if (!P.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const body = (bm.error || stripMemory(bm.text)).replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  const opts = { body, icon: '/icon-192.png', badge: '/icon-192.png', tag: 'alfred-' + c.id, data: { chat: c.id } };
+  try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) { await reg.showNotification('Alfred replied', opts); return; } } catch {}
+  try { const n = new Notification('Alfred replied', opts); n.onclick = () => { focus(); openChat(c.id); n.close(); }; } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { document.title = BASE_TITLE; try { navigator.clearAppBadge?.(); } catch {} } });
+$('notifyOn').addEventListener('change', async e => {
+  if (!e.target.checked) { P.notify = false; saveP('notify'); return; }
+  if (!('Notification' in window)) { e.target.checked = false; toast('This browser can’t show notifications. On iPhone, add Alfred to your Home Screen first.', 'err', 5000); return; }
+  const perm = await Notification.requestPermission();
+  P.notify = perm === 'granted'; saveP('notify'); e.target.checked = P.notify;
+  toast(P.notify ? 'You’ll get a notification when a reply is ready while you’re away.' : 'Notifications are blocked. Allow them in your browser settings.', P.notify ? 'ok' : 'err', 3500);
+});
+
+/* ================= instant-open app shell (service worker) ================= */
+function setupSW() {
+  if (!('serviceWorker' in navigator) || location.protocol !== 'https:' && location.hostname !== 'localhost') return;
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data?.type === 'update') showUpdatePill();
+    if (e.data?.type === 'open' && e.data.chat) openChat(e.data.chat);
+  });
+}
+function showUpdatePill() {
+  if ($('updatePill')) return;
+  const b = document.createElement('button'); b.id = 'updatePill'; b.className = 'update-pill'; b.type = 'button';
+  b.innerHTML = '✨ Alfred was updated · <b>Refresh</b>';
+  b.onclick = () => { saveDraft(); location.reload(); };
+  document.body.appendChild(b);
+}
+
+/* ================= first-run tour ================= */
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+function tourSlides() {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const sl = [
+    ['🛎️', 'Hi, I’m Alfred', 'A private AI assistant that runs on a home PC, not a big tech server. Ask me anything: questions, plans, writing, ideas.'],
+    ['🌐', 'Fresh info, or careful thinking', '<b>Web</b>: I search automatically when a question needs current info; turn it on to always search.<br><b>Think</b>: slower, more careful answers for hard problems.'],
+    ['📎', 'Photos, docs and voice', 'Attach photos, PDFs, Word or PowerPoint files. Ask me to edit a photo’s look, then download it. Tap 🎤 to talk instead of type.'],
+    ['🧠', 'I remember, everywhere', 'Tell me about yourself and I’ll remember it (you can see or delete it in Settings). Your chats sync across your devices. Type <b>/</b> for quick prompts.'],
+  ];
+  if (!standalone()) sl.push(['📱', 'Put me on your home screen', ios ? 'In Safari, tap the <b>Share</b> button, then <b>Add to Home Screen</b>. I’ll open like an app.' : (installEvt ? 'Tap <b>Install</b> below to add me to your home screen or desktop.' : 'In your browser menu, choose <b>Install app</b> or <b>Add to Home screen</b>.')]);
+  return sl;
+}
+function maybeTour(force = false) {
+  if (!force && (prefs.get(`tour:${S.user}`, false) || !S.user)) return;
+  const d = $('tour'), sl = tourSlides(); let i = 0;
+  const draw = () => {
+    const [ic, h, p] = sl[i], last = i === sl.length - 1, install = last && installEvt && !standalone() && /Install/.test(p);
+    d.querySelector('.tour-body').innerHTML = `<div class="tour-ic">${ic}</div><h3>${h}</h3><p>${p}</p>`;
+    d.querySelector('.tour-dots').innerHTML = sl.map((_, k) => `<span class="${k === i ? 'on' : ''}"></span>`).join('');
+    d.querySelector('[data-tour=back]').hidden = i === 0;
+    const nx = d.querySelector('[data-tour=next]'); nx.textContent = install ? 'Install' : last ? 'Get started' : 'Next';
+  };
+  d.onclick = async e => {
+    const a = e.target.closest('[data-tour]')?.dataset.tour; if (!a) return;
+    if (a === 'back') { i = Math.max(0, i - 1); draw(); return; }
+    if (a === 'next' && i < sl.length - 1) { i++; draw(); return; }
+    if (a === 'next' && installEvt && !standalone() && /Install/.test(sl[i][2])) { try { await installEvt.prompt(); } catch {} installEvt = null; }
+    prefs.set(`tour:${S.user}`, true); d.close();
+  };
+  d.addEventListener('cancel', () => prefs.set(`tour:${S.user}`, true), { once: true });
+  draw(); d.showModal();
+}
+$('tourBtn').addEventListener('click', () => { $('meMenu').hidden = true; closeDrawer(); maybeTour(true); });

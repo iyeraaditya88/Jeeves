@@ -1,7 +1,7 @@
 // Streams a chat turn from LM Studio's /api/v1/chat back to the browser.
 // The request is rebuilt from an allowlist so friends can't change server-side behaviour
 // (e.g. attach arbitrary MCP servers, force huge context reloads, or use other models).
-import { json, requireUser, lms, env, upstreamError, background } from './_lib.js';
+import { json, requireUser, lms, env, upstreamError, offlineError, OFFLINE_STATUSES, background } from './_lib.js';
 import { recordQuery, describeInput } from './_analytics.js';
 
 const ALLOWED_REASONING = new Set(['off', 'low', 'medium', 'high', 'on']);
@@ -48,6 +48,7 @@ export default {
 
     if (!upstream.ok) {
       await background(recordQuery(user, { ...meta, ok: false }));
+      if (OFFLINE_STATUSES.includes(upstream.status)) return offlineError();
       let msg = await upstream.text();
       try { msg = JSON.parse(msg).error.message || msg; } catch {}
       return json({ error: msg.slice(0, 600) }, upstream.status === 401 ? 502 : upstream.status);
