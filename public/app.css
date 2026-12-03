@@ -494,3 +494,8 @@ html[data-size="xl"] #thread { font-size: 19.5px; }
 @media (max-width: 600px) { .dg-tools .act .lbl { display: none; } .dg-stage { padding: 10px; } }
 
 @media (hover: hover) and (pointer: fine) { .touch-only { display: none !important; } }
+
+/* invisible native switch over the Send button (iPhone haptic on tap) */
+.send-wrap { position: relative; margin-left: auto; flex: none; display: grid; }
+.send-wrap > .send { margin-left: 0; }
+.send-switch { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0.011; z-index: 2; cursor: pointer; -webkit-tap-highlight-color: transparent; }

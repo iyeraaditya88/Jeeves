@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const APP_VERSION = '2026.12.03-10';
+const APP_VERSION = '2026.12.03-11';
 const VOICE_ENABLED = false;   // voice mode + read-aloud are hidden for now
 if (!VOICE_ENABLED) document.documentElement.classList.add('no-voice');
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
@@ -1857,3 +1857,19 @@ document.addEventListener('click', e => {
   if (!e.isTrusted) return;
   if (e.target.closest('button, [role="button"], .chat-item, .fu-chip, a.btn, .menu a, summary')) Haptic.light();
 }, true);
+
+/* iPhone: a real finger tap on a native switch still gives a Taptic tap (programmatic ones are blocked
+   since iOS 26.5). So an invisible switch sits over the Send/Stop button and passes the tap on. */
+(() => {
+  const probe = document.createElement('input');
+  if (!isTouch || typeof navigator.vibrate === 'function' || !('switch' in probe)) return;
+  const btn = $('send'), wrap = document.createElement('span');
+  wrap.className = 'send-wrap'; btn.before(wrap); wrap.appendChild(btn);
+  const sw = document.createElement('input');
+  sw.type = 'checkbox'; sw.setAttribute('switch', ''); sw.className = 'send-switch'; sw.tabIndex = -1; sw.setAttribute('aria-hidden', 'true');
+  wrap.appendChild(sw);
+  const sync = () => { sw.style.pointerEvents = btn.disabled || !P.haptics ? 'none' : 'auto'; };
+  new MutationObserver(sync).observe(btn, { attributes: true, attributeFilter: ['disabled'] });
+  sync(); $('hapticsOn').addEventListener('change', sync);
+  sw.addEventListener('click', e => { e.stopPropagation(); if (!btn.disabled) btn.click(); });
+})();
