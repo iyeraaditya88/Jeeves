@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const APP_VERSION = '2026.12.03-voice3';
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
 const MAX_IMG = 1024, MAX_FRAME = 768, THUMB = 200;
 const ICON = {
@@ -899,7 +900,7 @@ function segInit(id, key, cast = String) {
 }
 function openSettings() {
   $('meMenu').hidden = true; closeDrawer();
-  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('voiceSpeak').checked = P.voiceSpeak; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
+  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('appVersion').textContent = 'Alfred version ' + APP_VERSION; $('voiceSpeak').checked = P.voiceSpeak; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
   $('maxTokens').max = S.maxOut; $('maxTokens').value = Math.min(P.maxTokens, S.maxOut); $('maxTokVal').textContent = `${(+$('maxTokens').value).toLocaleString()} tokens`;
   dlg.showModal();
 }
@@ -1263,11 +1264,11 @@ function micState(state) {   // 'off' | 'listen' | 'wait' (Alfred thinking/speak
   V.state = state; const b = $('micBtn'); if (!b) return;
   b.classList.toggle('rec', state === 'listen'); b.classList.toggle('vwait', state === 'wait'); b.classList.toggle('vready', state === 'ready');
   b.setAttribute('aria-pressed', String(state !== 'off'));
-  b.title = { off: 'Talk to Alfred', listen: 'Listening… tap to stop', wait: 'Tap to interrupt and talk', ready: 'Tap to talk' }[state];
+  b.title = { off: 'Talk to Alfred', listen: 'Listening… tap to send (or to stop if you haven’t spoken)', wait: 'Tap to interrupt and talk', ready: 'Tap to talk' }[state];
 }
 function stopVoice() { endVoice(); }
 function sendForm() { const f = $('form'); if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); }
-function dropRec() { const r = V.rec; V.rec = null; clearTimeout(V.silence); clearTimeout(V.watchdog); clearTimeout(V.startT); if (r) { r.onstart = r.onend = r.onresult = r.onerror = null; try { r.abort(); } catch {} } }
+function dropRec() { const r = V.rec; V.rec = null; clearInterval(V.silence); clearTimeout(V.watchdog); clearTimeout(V.startT); if (r) { r.onstart = r.onend = r.onresult = r.onerror = null; try { r.abort(); } catch {} } }
 function endVoice(msg) {
   V.on = false; dropRec(); try { speechSynthesis.cancel(); } catch {}
   micState('off'); if (msg) toast(msg, '', 2200);
@@ -1287,12 +1288,25 @@ function listen(fromTap = false) {
   // Send as soon as you pause: don't wait for Safari to report the end (iPhones often don't, or do it late)
   const submitHeard = () => { if (V.rec !== r || !said()) return; dropRec(); V.misses = 0; micState('wait'); sendForm(); };
   r.onstart = () => { started = true; clearTimeout(V.startT); micState('listen'); };
+  // iPhone Safari keeps re-sending the same words while you're silent, so "paused" means
+  // "the words haven't changed for 1.3 s", checked on a clock rather than on each event.
+  let lastTxt = '', lastChange = Date.now(), finalAt = 0;
   r.onresult = e => {
     let txt = ''; for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+    const norm = txt.replace(/\s+/g, ' ').trim().toLowerCase();
+    const last = e.results[e.results.length - 1];
+    if (last && last.isFinal) finalAt = finalAt || Date.now(); else finalAt = 0;
+    if (norm === lastTxt) return;
+    lastTxt = norm; lastChange = Date.now();
     V.heard = txt.trim(); input.value = V.base + txt.replace(/^\s+/, ''); autosize(); updateSend();
-    clearTimeout(V.silence); V.silence = setTimeout(submitHeard, 1300);   // a 1.3 s pause = done
-    clearTimeout(V.watchdog); V.watchdog = setTimeout(() => r.onend?.(), 9000);
   };
+  clearInterval(V.silence);
+  V.silence = setInterval(() => {
+    if (V.rec !== r) { clearInterval(V.silence); return; }
+    if (!V.heard) return;
+    const quiet = Date.now() - lastChange;
+    if (quiet >= 1300 || (finalAt && Date.now() - finalAt >= 600 && quiet >= 600)) submitHeard();
+  }, 200);
   r.onerror = e => {
     if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e.error)) {
       if (fromTap) endVoice(e.error === 'audio-capture' ? 'The microphone is busy. Try again.' : 'Allow microphone access to talk to Alfred.');
@@ -1342,7 +1356,11 @@ function voiceAfterReply(bm) {
   const btn = $('micBtn'); if (!btn) return;
   if (!SpeechRec) { btn.hidden = true; return; }
   btn.addEventListener('click', () => {
-    if (V.on && V.state === 'listen') { const typed = input.value.trim(); endVoice(); if (typed) saveDraft(); return; }
+    if (V.on && V.state === 'listen') {
+      const t = input.value.trim();
+      if (t && t !== V.base.trim()) { dropRec(); V.misses = 0; micState('wait'); sendForm(); return; }   // tap = "I'm done, send it"
+      endVoice(); if (t) saveDraft(); return;
+    }
     if (V.on && (V.state === 'wait' || V.state === 'ready')) {   // interrupt Alfred / reply after a pause
       if (S.controller) { toast('Alfred is still answering. Tap again when he’s done, or press Stop.'); return; }
       try { speechSynthesis.cancel(); } catch {}
