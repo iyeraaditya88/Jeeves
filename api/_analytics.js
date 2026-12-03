@@ -11,7 +11,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { kv, kvEnabled } from './_kv.js';
+import { kv, kvEnabled, seal, unseal } from './_kv.js';
 
 export const IDLE_MS = 30 * 60 * 1000;
 const PREFIX = 'analytics/';
@@ -22,18 +22,18 @@ export function store() {
   if (kvEnabled()) {
     return {
       async get(p) {
-        const v = await kv('GET', 'jv:' + p); if (v) return JSON.parse(v);
+        const v = await kv('GET', 'jv:' + p); if (v) return JSON.parse(unseal(v));
         // one-time carry-over of memory saved before Redis was connected
         if (p.startsWith('memory/') && (process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)) {
           try {
             const { get } = await import('@vercel/blob');
             const r = await get(p, { access: 'private', useCache: false });
-            if (r && r.statusCode === 200 && r.stream) { const t = await new Response(r.stream).text(); await kv('SET', 'jv:' + p, t); return JSON.parse(t); }
+            if (r && r.statusCode === 200 && r.stream) { const t = await new Response(r.stream).text(); return JSON.parse(t); }
           } catch {}
         }
         return null;
       },
-      async put(p, obj) { await kv('SET', 'jv:' + p, JSON.stringify(obj)); },
+      async put(p, obj) { await kv('SET', 'jv:' + p, seal(JSON.stringify(obj))); },
       async list(prefix) {
         const out = []; let cursor = '0';
         do {

@@ -2,14 +2,21 @@
 // at memory/<user>.json. Each user only ever reads or changes their own file.
 import { json, requireUser } from './_lib.js';
 import { store } from './_analytics.js';
+import { userTag } from './_kv.js';
 
 const MAX_FACTS = 80, MAX_LEN = 300;
-const fileFor = user => `memory/${encodeURIComponent(String(user).toLowerCase())}.json`;
+const fileFor = user => `memory/${userTag(user)}.json`;
+const legacyFile = user => `memory/${encodeURIComponent(String(user).toLowerCase())}.json`;
 const clean = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, MAX_LEN);
 const norm = t => clean(t).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '');
 
 async function load(s, user) {
-  const m = (await s.get(fileFor(user))) || {};
+  let m = await s.get(fileFor(user));
+  if (!m && fileFor(user) !== legacyFile(user)) {   // carry over memory saved under the old name / in Blob
+    m = await s.get(legacyFile(user));
+    if (m) await s.put(fileFor(user), m);
+  }
+  m ||= {};
   return { facts: Array.isArray(m.facts) ? m.facts : [], next: m.next || 1 };
 }
 
