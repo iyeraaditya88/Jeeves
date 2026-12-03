@@ -12,11 +12,12 @@ const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
+  if (url.pathname.startsWith('/v1/')) url.pathname = '/api' + url.pathname;   // mirrors the vercel.json rewrite
   try {
     if (url.pathname.startsWith('/api/')) {
-      const name = url.pathname.slice(5).replace(/[^\w-]/g, '');
+      const name = url.pathname.slice(5).replace(/[^\w/-]/g, '').replace(/\/+$/, '');
       const file = path.join(root, 'api', `${name}.js`);
-      if (!name || name.startsWith('_') || !fs.existsSync(file)) { res.writeHead(404).end('not found'); return; }
+      if (!name || name.split('/').some(p => !p || p.startsWith('_')) || !fs.existsSync(file)) { res.writeHead(404).end('not found'); return; }
       const mod = await import(file);
       const ac = new AbortController();
       res.on('close', () => ac.abort());

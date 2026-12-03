@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const APP_VERSION = '2026.12.03-6';
+const APP_VERSION = '2026.12.03-7';
 const VOICE_ENABLED = false;   // voice mode + read-aloud are hidden for now
 if (!VOICE_ENABLED) document.documentElement.classList.add('no-voice');
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB

@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fbfaf8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Alfred · API console</title>
+<script>
+  try { const t = localStorage.getItem('jeeves:theme'); const v = t ? JSON.parse(t) : 'system';
+    document.documentElement.dataset.theme = v === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : v; } catch {}
+</script>
+<link rel="stylesheet" href="/app.css">
+<style>
+  body { overflow: auto; position: static; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 28px 20px 80px; padding-top: max(28px, env(safe-area-inset-top)); }
+  .top { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+  .top img { width: 40px; height: 40px; border-radius: 11px; }
+  .top h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; flex: 1; }
+  .back { color: var(--muted); text-decoration: none; font-size: 14px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); }
+  .back:hover { color: var(--text); background: var(--bg2); }
+  .lede { color: var(--muted); margin: 0 0 22px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 18px; box-shadow: var(--shadow); }
+  .card h2 { margin: 0 0 4px; font-size: 16px; }
+  .card .sub { text-align: left; display: block; color: var(--muted); font-size: 13.5px; margin: 0 0 14px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat { background: var(--bg2); border-radius: 12px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 20px; letter-spacing: -.01em; }
+  .stat span { color: var(--muted); font-size: 12.5px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  input[type=text] { flex: 1; min-width: 180px; height: 42px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); font-size: 15px; outline: none; }
+  input[type=text]:focus { border-color: var(--accent); }
+  .btn { height: 42px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--line2); background: var(--panel); color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.small { height: 32px; padding: 0 11px; font-size: 13px; font-weight: 500; }
+  .btn.danger { color: var(--danger); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .newkey { margin-top: 14px; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--panel)); border-radius: 12px; padding: 14px; }
+  .newkey p { margin: 0 0 8px; font-size: 13.5px; }
+  .keybox { display: flex; gap: 8px; align-items: center; }
+  .keybox code { flex: 1; font-family: var(--mono); font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; overflow-x: auto; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12.5px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  td code { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tab { border: 1px solid var(--line); background: var(--bg2); color: var(--muted); border-radius: 99px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+  .tab.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+  pre { position: relative; background: var(--code-bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-x: auto; font: 12.8px/1.55 var(--mono); margin: 0; }
+  pre .copy { position: absolute; top: 8px; right: 8px; }
+  ul.notes { margin: 0; padding-left: 18px; color: var(--text); font-size: 14px; }
+  ul.notes li { margin: 5px 0; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 14px; }
+  .kv code { font-family: var(--mono); font-size: 13px; }
+  .err { color: var(--danger); font-size: 14px; margin-top: 8px; }
+  .pcstat { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--danger); }
+  @media (max-width: 600px) { .hide-sm { display: none; } .stats { grid-template-columns: 1fr 1fr; } .stat b { font-size: 18px; } pre { padding-top: 44px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <img src="/icon-192.png" alt="">
+    <h1>API console</h1>
+    <a class="back" href="/">← Back to chat</a>
+  </div>
+  <p class="lede">Use Alfred from your own code, scripts or apps. It speaks the same language as the OpenAI API, so most tools work by changing two settings: the base URL and the key.</p>
+
+  <div id="denied" class="card" hidden><h2>API access isn’t on for your account</h2><p class="sub" id="deniedMsg"></p></div>
+
+  <div id="app" hidden>
+    <div class="card">
+      <h2>Connection details</h2>
+      <p class="sub">Paste these into any OpenAI-compatible tool or SDK.</p>
+      <div class="kv">
+        <span>Base URL</span><span><code id="baseUrl"></code> <button class="btn small" data-copy-el="baseUrl">Copy</button></span>
+        <span>Model</span><span><code id="modelName"></code></span>
+        <span>Home PC</span><span class="pcstat"><span class="dot" id="pcDot"></span><span id="pcText">Checking…</span></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Your usage</h2>
+      <p class="sub" id="limitsHint"></p>
+      <div class="stats">
+        <div class="stat"><b id="sReqToday">0</b><span>requests today</span></div>
+        <div class="stat"><b id="sTokToday">0</b><span>tokens today</span></div>
+        <div class="stat"><b id="sReqWeek">0</b><span>requests, last 7 days</span></div>
+        <div class="stat"><b id="sTokWeek">0</b><span>tokens, last 7 days</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>API keys</h2>
+      <p class="sub">A key works like a password for your code. Give each app or script its own key so you can turn one off without breaking the others.</p>
+      <form class="row" id="createForm">
+        <input type="text" id="keyName" maxlength="40" placeholder="Name it, e.g. “My laptop script”" autocomplete="off">
+        <button class="btn primary" id="createBtn">Create key</button>
+      </form>
+      <div class="err" id="createErr" hidden></div>
+      <div class="newkey" id="newKey" hidden>
+        <p><b>Copy your new key now.</b> For safety, Alfred only shows it once. If you lose it, just make another.</p>
+        <div class="keybox"><code id="newKeyVal"></code><button class="btn small" id="copyNew">Copy</button></div>
+      </div>
+      <div style="margin-top:16px">
+        <table id="keyTable" hidden>
+          <thead><tr><th>Name</th><th>Key</th><th class="hide-sm">Created</th><th class="hide-sm">Last used</th><th>Today</th><th></th></tr></thead>
+          <tbody id="keyRows"></tbody>
+        </table>
+        <div class="empty" id="noKeys" hidden>No keys yet. Create one above to get started.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Quick start</h2>
+      <p class="sub">Replace <code>$ALFRED_API_KEY</code> with your key, or set it as an environment variable first: <code>export ALFRED_API_KEY=alf_…</code></p>
+      <div class="tabs" id="tabs">
+        <button class="tab on" data-tab="curl">curl</button>
+        <button class="tab" data-tab="python">Python</button>
+        <button class="tab" data-tab="js">JavaScript</button>
+        <button class="tab" data-tab="stream">Streaming (Python)</button>
+      </div>
+      <pre id="snippet"><button class="btn small copy" id="copySnippet">Copy</button><code id="snippetCode"></code></pre>
+    </div>
+
+    <div class="card">
+      <h2>Good to know</h2>
+      <ul class="notes" id="notes"></ul>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const BASE = location.origin + '/v1';
+let MODEL = 'qwen/qwen3.5-9b', LIMITS = {};
+const fmt = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+const when = t => { if (!t) return 'Never'; const s = (Date.now() - t) / 1000;
+  if (s < 60) return 'Just now'; if (s < 3600) return Math.floor(s / 60) + ' min ago'; if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function copy(text, btn) { try { await navigator.clipboard.writeText(text); const o = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = o, 1400); } catch {} }
+
+const SNIPS = {
+  curl: () => `curl ${BASE}/chat/completions \\
+  -H "Authorization: Bearer $ALFRED_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${MODEL}",
+    "messages": [{"role": "user", "content": "Give me three dinner ideas."}]
+  }'`,
+  python: () => `# pip install openai
+import os
+from openai import OpenAI
+
+client = OpenAI(base_url="${BASE}", api_key=os.environ["ALFRED_API_KEY"])
+
+reply = client.chat.completions.create(
+    model="${MODEL}",
+    messages=[{"role": "user", "content": "Give me three dinner ideas."}],
+)
+print(reply.choices[0].message.content)`,
+  js: () => `// npm install openai
+import OpenAI from "openai";
+
+const client = new OpenAI({ baseURL: "${BASE}", apiKey: process.env.ALFRED_API_KEY });
+
+const reply = await client.chat.completions.create({
+  model: "${MODEL}",
+  messages: [{ role: "user", content: "Give me three dinner ideas." }],
+});
+console.log(reply.choices[0].message.content);`,
+  stream: () => `import os
+from openai import OpenAI
+
+client = OpenAI(base_url="${BASE}", api_key=os.environ["ALFRED_API_KEY"])
+
+stream = client.chat.completions.create(
+    model="${MODEL}",
+    messages=[{"role": "user", "content": "Explain transformers in 3 sentences."}],
+    stream=True,
+)
+for chunk in stream:
+    if chunk.choices and chunk.choices[0].delta.content:
+        print(chunk.choices[0].delta.content, end="", flush=True)`,
+};
+let tab = 'curl';
+function showSnippet() { $('snippetCode').textContent = SNIPS[tab](); }
+$('tabs').onclick = e => { const b = e.target.closest('.tab'); if (!b) return; tab = b.dataset.tab;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t === b)); showSnippet(); };
+$('copySnippet').onclick = e => copy(SNIPS[tab](), e.target);
+document.querySelectorAll('[data-copy-el]').forEach(b => b.onclick = () => copy($(b.dataset.copyEl).textContent, b));
+
+function render(d) {
+  LIMITS = d.limits || {}; MODEL = (d.models && d.models[0]) || MODEL;
+  $('baseUrl').textContent = BASE; $('modelName').textContent = MODEL + '  (or just "alfred")';
+  $('limitsHint').textContent = `Limits per key: ${LIMITS.perMinute} requests a minute, ${LIMITS.perDay} a day, and up to ${fmt(LIMITS.maxTokens || 0)} tokens per reply.`;
+  const keys = d.keys || [];
+  const sum = (p, f) => keys.reduce((a, k) => a + (k.usage?.[p]?.[f] || 0), 0);
+  $('sReqToday').textContent = fmt(sum('today', 'req')); $('sTokToday').textContent = fmt(sum('today', 'in') + sum('today', 'out'));
+  $('sReqWeek').textContent = fmt(sum('week', 'req')); $('sTokWeek').textContent = fmt(sum('week', 'in') + sum('week', 'out'));
+  $('keyTable').hidden = !keys.length; $('noKeys').hidden = !!keys.length;
+  $('createBtn').disabled = keys.length >= (LIMITS.maxKeys || 5);
+  $('keyRows').innerHTML = keys.map(k => `<tr>
+    <td>${esc(k.name)}</td><td><code>${esc(k.prefix)}…${esc(k.last4)}</code></td>
+    <td class="hide-sm">${when(k.created)}</td><td class="hide-sm">${when(k.lastUsed)}</td>
+    <td>${k.usage?.today?.req || 0}</td>
+    <td style="text-align:right"><button class="btn small danger" data-revoke="${esc(k.id)}" data-name="${esc(k.name)}">Revoke</button></td></tr>`).join('');
+  $('notes').innerHTML = [
+    'Alfred runs on a PC at home. If it’s asleep or offline, requests fail with a <b>503</b>; try again later.',
+    'It handles one request at a time, so if a friend is chatting at the same moment, yours may wait a little.',
+    'Web search, memory and photo editing are chat-only features. The API gives you the plain model.',
+    'Errors look like OpenAI’s: <b>401</b> bad key, <b>429</b> slow down, <b>503</b> PC is offline.',
+    'Treat keys like passwords: don’t paste them into shared docs or commit them to GitHub. If one leaks, revoke it here and it stops working straight away.',
+  ].map(s => `<li>${s}</li>`).join('');
+  showSnippet();
+}
+
+async function load() {
+  const me = await fetch('/api/me', { cache: 'no-store' });
+  if (me.status === 401) { location.href = '/login.html'; return; }
+  const r = await fetch('/api/keys', { cache: 'no-store' }); const d = await r.json().catch(() => ({}));
+  if (!r.ok) { $('denied').hidden = false; $('deniedMsg').textContent = d.error || 'Something went wrong.'; return; }
+  $('app').hidden = false; render(d);
+}
+async function pcStatus() {
+  try { const r = await fetch('/api/models', { cache: 'no-store' });
+    $('pcDot').className = 'dot ' + (r.ok ? 'ok' : 'bad'); $('pcText').textContent = r.ok ? 'Awake and ready' : 'Asleep or offline right now';
+  } catch { $('pcDot').className = 'dot bad'; $('pcText').textContent = 'Couldn’t check'; }
+}
+
+$('createForm').onsubmit = async e => {
+  e.preventDefault(); $('createErr').hidden = true; $('createBtn').disabled = true;
+  const r = await fetch('/api/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('keyName').value }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { $('createErr').textContent = d.error || 'Could not create a key.'; $('createErr').hidden = false; $('createBtn').disabled = false; return; }
+  $('newKeyVal').textContent = d.key; $('newKey').hidden = false; $('keyName').value = '';
+  const r2 = await fetch('/api/keys', { cache: 'no-store' }); render(await r2.json());
+};
+$('copyNew').onclick = e => copy($('newKeyVal').textContent, e.target);
+$('keyRows').onclick = async e => {
+  const b = e.target.closest('[data-revoke]'); if (!b) return;
+  if (!confirm(`Revoke “${b.dataset.name}”? Anything using this key will stop working straight away.`)) return;
+  b.disabled = true;
+  await fetch('/api/keys?id=' + encodeURIComponent(b.dataset.revoke), { method: 'DELETE' });
+  const r = await fetch('/api/keys', { cache: 'no-store' }); render(await r.json());
+};
+load(); pcStatus();
+</script>
+</body>
+</html>

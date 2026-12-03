@@ -1,7 +1,7 @@
 // Alfred's app shell: opens instantly from cache, then refreshes in the background.
 // API calls are never cached. When a newer app.js / index.html / app.css arrives, open pages are told.
-const CACHE = 'alfred-shell-v6';
-const SHELL = ['/index.html', '/md.js', '/app.js', '/app.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png', '/login.html'];
+const CACHE = 'alfred-shell-v7';
+const SHELL = ['/index.html', '/md.js', '/app.js', '/app.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png', '/login.html', '/console.html'];
 const WATCH = ['/index.html', '/md.js', '/app.js', '/app.css'];
 
 self.addEventListener('install', e => {
