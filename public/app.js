@@ -94,6 +94,7 @@ function md(src) {
       const fence = m[1], lang = m[2] || ''; const code = []; i++;
       while (i < lines.length && !lines[i].trim().startsWith(fence)) code.push(lines[i++]);
       i++;
+      if (lang === 'photo-edit') { out.push(`<div class="pe-slot" data-spec="${esc(code.join('\n'))}"></div>`); continue; }
       out.push(`<div class="code"><div class="bar"><span>${esc(lang || 'code')}</span><button class="act copy-code" type="button" aria-label="Copy code">${ICON.copy}<span class="lbl">Copy</span></button></div><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
       continue;
     }
@@ -205,6 +206,7 @@ function newChat() {
 function deleteChat(id) {
   const c = S.chats.find(x => x.id === id); if (!c) return;
   if (!confirm(`Delete "${c.title}"?`)) return;
+  c.messages.forEach(m => (m.atts || []).forEach(a => a.pid && PDB.del(a.pid)));
   S.chats = S.chats.filter(x => x.id !== id); saveChats(true);
   if (S.chatId === id) newChat(); else renderChatList();
   toast('Chat deleted', 'ok', 1600);
@@ -272,7 +274,7 @@ function paintBot(el, m, live, isLast) {
     extra.innerHTML = '';
   } else {
     if (live) paintLive(content, m.shown ?? m.text);
-    else { content.innerHTML = md(m.text); delete content.dataset.done; }
+    else { content.innerHTML = md(m.text); delete content.dataset.done; content.querySelectorAll('.pe-slot').forEach((slot, k) => mountPhotoEditor(slot, m, k)); }
     const srcs = []; const seen = new Set();
     (m.tools || []).forEach(t => (t.sources || []).forEach(s => { const d = domainOf(s.url); if (!seen.has(d)) { seen.add(d); srcs.push(s); } }));
     extra.innerHTML = !live && srcs.length ? `<div class="src-list" style="padding:2px 0 0">${srcs.slice(0, 6).map(srcChip).join('')}</div>` : '';
@@ -382,7 +384,13 @@ function nowString() {
 }
 function systemPrompt(web) {
   const base = (P.system || '').trim();
-  let s = `You are Alfred, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.`;
+  let s = `You are Alfred, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.
+
+Photo editing: you can't output images, but this app edits the user's photos for you. When asked to edit, adjust, filter, restyle, crop, rotate or fix a photo, reply with one or two sentences about the look, then a fenced code block whose language is photo-edit, containing JSON with any of these keys: exposure, contrast, highlights, shadows, saturation, warmth, tint (each -100 to 100; saturation -100 = black and white; warmth + is warmer; tint + is magenta), fade, sepia, vignette, grain, sharpen (each 0 to 100), rotate (90, 180 or 270), flip ("h" or "v"), crop ("1:1", "4:5", "3:4", "4:3", "3:2", "16:9" or "9:16"), image (which photo in this chat, 1 = first; omit for the latest). Use moderate values, usually within ±40. Example:
+\`\`\`photo-edit
+{"exposure": 10, "contrast": 25, "saturation": -100, "vignette": 35, "grain": 20}
+\`\`\`
+The app shows a preview, sliders and a download button. Never offer LUTs, presets, code or app instructions instead. You can't add, remove or replace things in a photo (objects, people, backgrounds, text); say so briefly and offer what you can do. If no photo has been shared yet, ask for one.`;
   if (web) s += `\nYou can search the web with tavily_search. Use it for anything current (news, weather, prices, scores, deals, recent events). Trust results that match today's date and ignore older ones. Give exact figures and times from the best source and name the source. When you call tavily_search, pass max_results: 3 and search_depth: "basic" unless the question truly needs more, and search once unless the first results are clearly not enough.`;
   return s;
 }
@@ -401,7 +409,7 @@ async function processImage(file) {
   const url = URL.createObjectURL(file);
   try {
     const im = await loadImage(url);
-    return { items: [drawScaled(im, im.naturalWidth, im.naturalHeight, MAX_IMG)], thumb: drawScaled(im, im.naturalWidth, im.naturalHeight, THUMB, 0.7) };
+    return { file, items: [drawScaled(im, im.naturalWidth, im.naturalHeight, MAX_IMG)], thumb: drawScaled(im, im.naturalWidth, im.naturalHeight, THUMB, 0.7) };
   } finally { URL.revokeObjectURL(url); }
 }
 const fmtT = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
@@ -532,8 +540,13 @@ function buildInput(text, atts) {
 function send(text, atts) {
   const c = ensureChat();
   if (!c.messages.length) c.title = (text || atts[0]?.name || 'New chat').replace(/\s+/g, ' ').slice(0, 60);
-  const um = { id: uid(), role: 'user', text, ts: Date.now(), ctxBefore: c.prevId,
-    atts: atts.map(a => ({ kind: a.kind, name: a.name, thumb: a.thumb, sub: a.sub, frames: a.frames })) };
+  const um = { id: uid(), role: 'user', text, ts: Date.now(), ctxBefore: c.prevId };
+  let pk = 0;
+  um.atts = atts.map(a => {
+    const o = { kind: a.kind, name: a.name, thumb: a.thumb, sub: a.sub, frames: a.frames };
+    if (a.kind === 'image' && a.file) { o.pid = `${um.id}:${pk++}`; PDB.put(o.pid, a.file); }   // full-quality original for photo edits
+    return o;
+  });
   const payload = buildInput(text, atts);
   S.inputs.set(um.id, { payload, web: P.web });
   c.messages.push(um); c.updated = Date.now();
@@ -888,3 +901,152 @@ addEventListener('keydown', e => {
   loadModels();
   if (!isTouch) input.focus();
 })();
+
+
+/* ================= photo editing =================
+   The model can't output images, so it replies with a ```photo-edit JSON recipe.
+   We apply it to the user's original photo here: preview, hold-to-compare, sliders, full-quality download. */
+const PDB = (() => {
+  let p;
+  const open = () => p ||= new Promise((res, rej) => {
+    const r = indexedDB.open('alfred-photos', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('p');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const run = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('p', mode); const q = fn(t.objectStore('p')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+  return { put: (k, v) => run('readwrite', s => s.put(v, k)).catch(() => {}), get: k => run('readonly', s => s.get(k)).catch(() => null), del: k => run('readwrite', s => s.delete(k)).catch(() => {}) };
+})();
+
+const PE_TONES = [
+  ['exposure', 'Exposure', -100, 100], ['contrast', 'Contrast', -100, 100], ['highlights', 'Highlights', -100, 100], ['shadows', 'Shadows', -100, 100],
+  ['saturation', 'Saturation', -100, 100], ['warmth', 'Warmth', -100, 100], ['tint', 'Tint', -100, 100], ['fade', 'Fade', 0, 100],
+  ['sepia', 'Sepia', 0, 100], ['vignette', 'Vignette', 0, 100], ['grain', 'Grain', 0, 100], ['sharpen', 'Sharpen', 0, 100]];
+const PE_RATIOS = { '1:1': 1, '4:5': 0.8, '5:4': 1.25, '3:4': 0.75, '4:3': 4 / 3, '2:3': 2 / 3, '3:2': 1.5, '16:9': 16 / 9, '9:16': 9 / 16 };
+
+function parseEditSpec(raw) {
+  let t = String(raw || '').trim().replace(/^[^{]*/, '').replace(/[^}]*$/, '');
+  t = t.replace(/\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1').replace(/([{,]\s*)([A-Za-z_]+)\s*:/g, '$1"$2":').replace(/'/g, '"');
+  const j = JSON.parse(t), o = {};
+  for (const [k, , lo, hi] of PE_TONES) if (j[k] != null && isFinite(+j[k])) o[k] = Math.max(lo, Math.min(hi, Math.round(+j[k])));
+  if (j.black_and_white || j.grayscale || j.bw) o.saturation = -100;
+  const rot = ((Math.round((+j.rotate || 0) / 90) * 90) % 360 + 360) % 360; if (rot) o.rotate = rot;
+  if (/^h/i.test(j.flip || '')) o.flip = 'h'; else if (/^v/i.test(j.flip || '')) o.flip = 'v';
+  if (PE_RATIOS[String(j.crop || '').trim()]) o.crop = String(j.crop).trim();
+  if (+j.image >= 1) o.image = Math.floor(+j.image);
+  return o;
+}
+
+// Draws src with rotate/flip/crop, then applies tonal edits pixel by pixel.
+function applyEdits(src, p, maxDim, tones = true) {
+  const w = src.width, h = src.height, rot = p.rotate || 0;
+  const rw = rot % 180 ? h : w, rh = rot % 180 ? w : h;
+  let cw = rw, ch = rh; const ar = PE_RATIOS[p.crop];
+  if (ar) { if (rw / rh > ar) cw = rh * ar; else ch = rw / ar; }
+  const k = Math.min(1, maxDim / Math.max(cw, ch)), W = Math.max(1, Math.round(cw * k)), H = Math.max(1, Math.round(ch * k));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
+  x.translate(W / 2, H / 2); x.scale(k, k);
+  if (p.flip === 'h') x.scale(-1, 1); if (p.flip === 'v') x.scale(1, -1);
+  x.rotate(rot * Math.PI / 180); x.drawImage(src, -w / 2, -h / 2); x.setTransform(1, 0, 0, 1, 0, 0);
+  if (!tones || !PE_TONES.some(([key]) => p[key])) return cv;
+  const img = x.getImageData(0, 0, W, H), d = img.data, v = key => (p[key] || 0) / 100;
+  const ex = Math.pow(2, v('exposure')), c = v('contrast'), ct = c >= 0 ? 1 + c : 1 + c * 0.7, sat = 1 + v('saturation');
+  const wm = v('warmth'), tn = v('tint'), hl = v('highlights'), sh = v('shadows'), fd = v('fade'), sp = v('sepia'), vg = v('vignette'), gr = v('grain');
+  const cx = W / 2, cy = H / 2, rmax = Math.hypot(cx, cy), gs = gr * 0.16;
+  for (let y = 0, i = 0; y < H; y++) for (let xx = 0; xx < W; xx++, i += 4) {
+    let r = d[i] / 255 * ex, g = d[i + 1] / 255 * ex, b = d[i + 2] / 255 * ex;
+    r += wm * 0.08 + tn * 0.03; g -= tn * 0.06; b += tn * 0.03 - wm * 0.08;
+    let L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (sh || hl) { const a = sh * 0.35 * (1 - L) * (1 - L) + hl * 0.35 * L * L; r += a; g += a; b += a; }
+    r = (r - 0.5) * ct + 0.5; g = (g - 0.5) * ct + 0.5; b = (b - 0.5) * ct + 0.5;
+    L = 0.2126 * r + 0.7152 * g + 0.0722 * b; r = L + (r - L) * sat; g = L + (g - L) * sat; b = L + (b - L) * sat;
+    if (sp) { const sr = 0.393 * r + 0.769 * g + 0.189 * b, sg = 0.349 * r + 0.686 * g + 0.168 * b, sb = 0.272 * r + 0.534 * g + 0.131 * b; r += (sr - r) * sp; g += (sg - g) * sp; b += (sb - b) * sp; }
+    if (fd) { const f1 = 1 - fd * 0.22, f0 = fd * 0.1; r = r * f1 + f0; g = g * f1 + f0; b = b * f1 + f0; }
+    if (vg) { const t = Math.max(0, (Math.hypot(xx - cx, y - cy) / rmax - 0.45) / 0.55), f = 1 - vg * 0.65 * t * t * (3 - 2 * t); r *= f; g *= f; b *= f; }
+    if (gr) { const nz = (Math.random() - 0.5) * gs; r += nz; g += nz; b += nz; }
+    d[i] = r * 255; d[i + 1] = g * 255; d[i + 2] = b * 255;   // Uint8ClampedArray clamps
+  }
+  const a = v('sharpen') * 0.6;
+  if (a) {
+    const s0 = new Uint8ClampedArray(d), row = W * 4;
+    for (let y = 1; y < H - 1; y++) for (let xx = 1; xx < W - 1; xx++) {
+      const i = (y * W + xx) * 4;
+      for (let ch2 = 0; ch2 < 3; ch2++) { const j = i + ch2; d[j] = s0[j] * (1 + 4 * a) - a * (s0[j - 4] + s0[j + 4] + s0[j - row] + s0[j + row]); }
+    }
+  }
+  x.putImageData(img, 0, 0);
+  return cv;
+}
+
+function chatPhotos(c, uptoMsg) {
+  const out = [];
+  for (const m of c.messages) {
+    if (m === uptoMsg) break;
+    if (m.role === 'user') (m.atts || []).forEach(a => { if (a.kind === 'image') out.push(a); });
+  }
+  return out;
+}
+async function loadPhoto(a) {
+  const blob = a.pid ? await PDB.get(a.pid) : null;
+  if (blob) { try { return { bmp: await createImageBitmap(blob, { imageOrientation: 'from-image' }), full: true }; } catch {} }
+  if (a.thumb) { const im = await loadImage(a.thumb); return { bmp: await createImageBitmap(im), full: false }; }
+  return null;
+}
+
+async function mountPhotoEditor(slot, m, n) {
+  if (slot.dataset.ready) return; slot.dataset.ready = '1';
+  let spec;
+  try { spec = parseEditSpec(slot.dataset.spec); } catch { slot.innerHTML = `<div class="pe-note">⚠️ Alfred's edit settings came back garbled. Ask again, e.g. “make it warmer and brighter”.</div>`; return; }
+  const c = curChat(); const photos = c ? chatPhotos(c, m) : [];
+  const att = photos[(spec.image || photos.length) - 1];
+  if (!att) { slot.innerHTML = `<div class="pe-note">📷 Attach a photo and ask again to apply this edit.</div>`; return; }
+  slot.innerHTML = `<div class="pe"><div class="pe-stage"><canvas></canvas><span class="pe-badge">Hold to compare</span></div><div class="pe-load">Applying edit…</div></div>`;
+  const ph = await loadPhoto(att);
+  if (!ph) { slot.innerHTML = `<div class="pe-note">📷 That photo is no longer on this device. Attach it again to edit it.</div>`; return; }
+  const key = `${m.id}:${n}`; m.peTuned ||= {};
+  const base = { ...spec }; let cur = { ...base, ...(m.peTuned[key] || {}) };
+  const stage = slot.querySelector('.pe-stage'), cv = stage.querySelector('canvas'), ctx = cv.getContext('2d');
+  const PREV = Math.min(1400, Math.round(Math.max(600, stage.clientWidth || 600) * Math.min(2, devicePixelRatio || 1)));
+  let before = null, raf = 0;
+  const draw = src => { cv.width = src.width; cv.height = src.height; ctx.drawImage(src, 0, 0); };
+  const render = () => { raf = 0; draw(applyEdits(ph.bmp, cur, PREV)); before = null; };
+  const queue = () => { if (!raf) raf = requestAnimationFrame(render); };
+  const sliders = PE_TONES.map(([k, label, lo, hi]) => `<label class="pe-sl"><span>${label}</span><input type="range" min="${lo}" max="${hi}" step="1" value="${cur[k] || 0}" data-k="${k}"><output>${cur[k] || 0}</output></label>`).join('');
+  slot.querySelector('.pe-load').outerHTML = `
+    ${ph.full ? '' : '<div class="pe-note">Using a small preview copy: attach the photo again for a full-quality download.</div>'}
+    <div class="pe-bar">
+      <button type="button" class="pe-btn primary" data-pe="dl">${ICON.down}<span>Download</span></button>
+      <button type="button" class="pe-btn" data-pe="tune">Fine-tune</button>
+      <button type="button" class="pe-btn" data-pe="reset" title="Back to Alfred's settings">Reset</button>
+    </div>
+    <div class="pe-tune" hidden>${sliders}</div>`;
+  render();
+  // hold to compare
+  const showBefore = on => { if (on) { before ||= applyEdits(ph.bmp, cur, PREV, false); draw(before); stage.classList.add('cmp'); } else { stage.classList.remove('cmp'); queue(); } };
+  stage.addEventListener('pointerdown', e => { e.preventDefault(); stage.setPointerCapture(e.pointerId); showBefore(true); });
+  ['pointerup', 'pointercancel'].forEach(ev => stage.addEventListener(ev, () => showBefore(false)));
+  stage.addEventListener('contextmenu', e => e.preventDefault());
+  const tune = slot.querySelector('.pe-tune');
+  tune.addEventListener('input', e => {
+    const inp = e.target.closest('input'); if (!inp) return;
+    cur[inp.dataset.k] = +inp.value; inp.nextElementSibling.value = inp.value;
+    m.peTuned[key] = cur; queue(); clearTimeout(tune._t); tune._t = setTimeout(saveChats, 600);
+  });
+  slot.querySelector('.pe-bar').addEventListener('click', async e => {
+    const b = e.target.closest('[data-pe]'); if (!b) return;
+    if (b.dataset.pe === 'tune') { tune.hidden = !tune.hidden; b.classList.toggle('on', !tune.hidden); }
+    if (b.dataset.pe === 'reset') { cur = { ...base }; delete m.peTuned[key]; saveChats(); tune.querySelectorAll('input').forEach(i => { i.value = cur[i.dataset.k] || 0; i.nextElementSibling.value = i.value; }); queue(); }
+    if (b.dataset.pe === 'dl') {
+      b.disabled = true; const lbl = b.querySelector('span'); lbl.textContent = 'Preparing…';
+      await new Promise(r => setTimeout(r, 30));
+      try {
+        const out = applyEdits(ph.bmp, cur, 4096);
+        const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.92));
+        const name = (att.name || 'photo').replace(/\.[^.]+$/, '') + '-alfred.jpg';
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Photo saved', 'ok', 1600);
+      } catch { toast('Could not save the photo', 'err'); }
+      b.disabled = false; lbl.textContent = 'Download';
+    }
+  });
+}

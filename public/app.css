@@ -316,3 +316,25 @@ dialog::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur(2px)
 .msg.bot.anchor { scroll-margin-top: 12px; }
 .steps .think .inner { overscroll-behavior: contain; }
 @media (prefers-reduced-motion: reduce) { .md .fresh { animation: none; } .cursor::after { animation: none; } }
+
+/* ---- photo editor ---- */
+.pe-slot { margin: 10px 0 14px; }
+.pe-slot:empty::before { content: "🎨 Preparing your edit…"; color: var(--muted); font-size: 14px; }
+.pe { border: 1px solid var(--line); border-radius: 16px; padding: 10px; background: var(--panel, transparent); }
+.pe-stage { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; border-radius: 10px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; line-height: 0; }
+.pe-stage canvas { display: block; max-width: 100%; max-height: min(58vh, 560px); width: auto; height: auto; }
+.pe-badge { position: absolute; left: 10px; bottom: 10px; line-height: 1; font-size: 12px; font-weight: 500; color: #fff; background: rgba(0,0,0,.55); padding: 6px 9px; border-radius: 99px; pointer-events: none; }
+.pe-stage.cmp .pe-badge::after { content: " · original"; }
+.pe-load, .pe-note { font-size: 13px; color: var(--muted); padding: 8px 2px 0; }
+.pe > .pe-note { padding: 8px 4px 0; }
+.pe-bar { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 10px; }
+.pe-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--text); font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.pe-btn svg { width: 16px; height: 16px; }
+.pe-btn:hover { border-color: var(--line2); }
+.pe-btn.on { background: var(--accent-soft); color: var(--accent); }
+.pe-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pe-btn:disabled { opacity: .6; }
+.pe-tune { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 18px; padding: 12px 4px 4px; }
+.pe-sl { display: grid; grid-template-columns: 82px 1fr 34px; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.pe-sl input { width: 100%; accent-color: var(--accent); }
+.pe-sl output { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
