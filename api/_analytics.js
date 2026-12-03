@@ -11,12 +11,39 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { kv, kvEnabled } from './_kv.js';
 
 export const IDLE_MS = 30 * 60 * 1000;
 const PREFIX = 'analytics/';
 
 // ---------- storage adapter ----------
 export function store() {
+  // Preferred: Upstash Redis (generous free tier). Keys are prefixed "jv:" + path.
+  if (kvEnabled()) {
+    return {
+      async get(p) {
+        const v = await kv('GET', 'jv:' + p); if (v) return JSON.parse(v);
+        // one-time carry-over of memory saved before Redis was connected
+        if (p.startsWith('memory/') && (process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)) {
+          try {
+            const { get } = await import('@vercel/blob');
+            const r = await get(p, { access: 'private', useCache: false });
+            if (r && r.statusCode === 200 && r.stream) { const t = await new Response(r.stream).text(); await kv('SET', 'jv:' + p, t); return JSON.parse(t); }
+          } catch {}
+        }
+        return null;
+      },
+      async put(p, obj) { await kv('SET', 'jv:' + p, JSON.stringify(obj)); },
+      async list(prefix) {
+        const out = []; let cursor = '0';
+        do {
+          const [next, keys] = await kv('SCAN', cursor, 'MATCH', `jv:${prefix}*`, 'COUNT', '1000');
+          out.push(...keys.map(k => k.slice(3))); cursor = String(next);
+        } while (cursor !== '0' && out.length < 20000);
+        return out;
+      },
+    };
+  }
   if (process.env.ANALYTICS_DIR) {
     const root = process.env.ANALYTICS_DIR;
     return {

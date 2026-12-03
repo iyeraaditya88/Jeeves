@@ -168,6 +168,7 @@ function saveChats(now = false) {
     }
   };
   if (now) doSave(); else saveTimer = setTimeout(doSave, 400);
+  schedulePush();
 }
 const curChat = () => S.chats.find(c => c.id === S.chatId) || null;
 function ensureChat() {
@@ -208,7 +209,7 @@ function deleteChat(id) {
   const c = S.chats.find(x => x.id === id); if (!c) return;
   if (!confirm(`Delete "${c.title}"?`)) return;
   c.messages.forEach(m => (m.atts || []).forEach(a => a.pid && PDB.del(a.pid)));
-  S.chats = S.chats.filter(x => x.id !== id); saveChats(true);
+  S.chats = S.chats.filter(x => x.id !== id); saveChats(true); syncDelete(id);
   if (S.chatId === id) newChat(); else renderChatList();
   toast('Chat deleted', 'ok', 1600);
 }
@@ -883,7 +884,7 @@ $('memoryOn').addEventListener('change', () => { P.memory = $('memoryOn').checke
 $('enterSend').addEventListener('change', () => { P.enterSend = $('enterSend').checked; saveP('enterSend'); input.setAttribute('enterkeyhint', P.enterSend ? 'send' : 'enter'); });
 $('maxTokens').addEventListener('input', () => { P.maxTokens = +$('maxTokens').value; saveP('maxTokens'); $('maxTokVal').textContent = `${P.maxTokens.toLocaleString()} tokens`; });
 $('model').addEventListener('change', () => { P.model = $('model').value; saveP('model'); setStatus('ok', shortModel(P.model)); const c = curChat(); if (c) c.prevId = null; toast('Model changed: starting fresh context'); });
-$('clearChats').addEventListener('click', () => { if (!confirm('Delete all your chats on this device?')) return; S.chats = []; saveChats(true); newChat(); dlg.close(); toast('All chats deleted', 'ok'); });
+$('clearChats').addEventListener('click', () => { if (!confirm(SYNC?.on ? 'Delete all your chats on all your devices?' : 'Delete all your chats on this device?')) return; S.chats = []; saveChats(true); syncDelete(null, true); newChat(); dlg.close(); toast('All chats deleted', 'ok'); });
 segInit('tempSeg', 'temp', Number); segInit('framesSeg', 'frames', Number);
 
 /* ---------------- keyboard shortcuts ---------------- */
@@ -929,7 +930,7 @@ addEventListener('keydown', e => {
   $('analyticsLink').hidden = !S.isAdmin;
   const h = new Date().getHours();
   $('hello').textContent = `${h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}, ${firstName(me.user)}`;
-  loadChats(); S.chatId = null; renderChatList(); renderThread();
+  loadChats(); S.chatId = null; renderChatList(); renderThread(); pullChats();
   loadModels(); loadMemory();
   if (!isTouch) input.focus();
 })();
@@ -1154,3 +1155,69 @@ document.addEventListener('click', async e => {
     try { await memoryCall({ clear: true }); toast('Memory cleared', 'ok', 1600); } catch (err) { toast(err.message, 'err'); }
   }
 });
+
+
+/* ================= sync across devices =================
+   Chats live on the server (per login) when Redis is connected; localStorage is a fast local copy.
+   Push: any chat whose `updated` is newer than the server's. Pull: on open, on returning to the tab, every 90 s. */
+var SYNC = { on: false, synced: null, timer: null, pulling: false, pushing: false };
+const syncedMap = () => (SYNC.synced ||= prefs.get(`sync:${S.user}`, {}));
+const saveSynced = () => prefs.set(`sync:${S.user}`, SYNC.synced || {});
+function schedulePush() { if (!SYNC || !SYNC.on) return; clearTimeout(SYNC.timer); SYNC.timer = setTimeout(pushChats, 1200); }
+async function pushChats() {
+  if (!SYNC.on || SYNC.pushing) return; SYNC.pushing = true;
+  const sm = syncedMap();
+  try {
+    for (const c of S.chats) {
+      if (!c.messages.length || (sm[c.id] || 0) >= c.updated) continue;
+      if (S.controller && c.id === S.chatId) continue;   // mid-reply: push when it finishes
+      const r = await api('/api/chats', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
+      if (r.status === 409) { await fetchChat(c.id); continue; }   // another device wrote a newer version
+      if (r.ok) { sm[c.id] = c.updated; saveSynced(); }
+      else if (r.status === 413) { sm[c.id] = c.updated; saveSynced(); toast('A chat is too large to sync to your other devices.', 'err', 4000); }
+    }
+  } catch {} finally { SYNC.pushing = false; }
+}
+async function fetchChat(id) {
+  const r = await api(`/api/chats?id=${encodeURIComponent(id)}`); if (!r.ok) return false;
+  const remote = await r.json(); if (!remote || remote.id !== id) return false;
+  const i = S.chats.findIndex(x => x.id === id);
+  if (i >= 0) S.chats[i] = remote; else S.chats.push(remote);
+  syncedMap()[id] = remote.updated; saveSynced();
+  return true;
+}
+async function pullChats() {
+  if (SYNC.pulling || !S.user) return; SYNC.pulling = true;
+  try {
+    const r = await api('/api/chats'); const j = await r.json();
+    SYNC.on = !!j.sync; if (!SYNC.on) return;
+    const sm = syncedMap(); const remote = new Map((j.chats || []).map(m => [m.id, m])); let changed = false, curChanged = false;
+    for (const m of [...remote.values()].sort((a, b) => b.updated - a.updated)) {
+      const local = S.chats.find(x => x.id === m.id);
+      if (m.deleted) {
+        if (local && local.updated <= m.updated) {
+          local.messages.forEach(x => (x.atts || []).forEach(a => a.pid && PDB.del(a.pid)));
+          S.chats = S.chats.filter(x => x !== local); changed = true; if (m.id === S.chatId) curChanged = true;
+        }
+        sm[m.id] = m.updated; continue;
+      }
+      if (S.controller && m.id === S.chatId) continue;
+      if (!local || local.updated < m.updated) {
+        if (!local && S.chats.length >= 60 && m.updated < Math.min(...S.chats.map(x => x.updated))) continue;
+        if (await fetchChat(m.id)) { changed = true; if (m.id === S.chatId) curChanged = true; }
+      }
+    }
+    saveSynced();
+    if (changed) { saveChats(true); renderChatList(); if (curChanged) { if (!curChat()) newChat(); else renderThread(); } }
+    // anything here that the server doesn't have yet (older chats, offline edits) goes up
+    for (const c of S.chats) if (!remote.has(c.id) && (sm[c.id] || 0) >= c.updated) delete sm[c.id];
+    schedulePush();
+  } catch {} finally { SYNC.pulling = false; }
+}
+async function syncDelete(id, all = false) {
+  if (!SYNC || !SYNC.on) return;
+  try { await api(all ? '/api/chats?all=1' : `/api/chats?id=${encodeURIComponent(id)}`, { method: 'DELETE' }); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pullChats(); loadMemory(); } });
+addEventListener('online', () => pullChats());
+setInterval(() => { if (document.visibilityState === 'visible') pullChats(); }, 90000);
