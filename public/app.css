@@ -465,3 +465,4 @@ html[data-size="xl"] #thread { font-size: 19.5px; }
 @media (prefers-reduced-motion: reduce) { .round.mic.vready { animation: none; } }
 .voice-dbg { max-width: var(--maxw); margin: 0 auto 6px; padding: 6px 10px; border-radius: 10px; background: #111; color: #9fef9f; font: 11.5px/1.4 ui-monospace, Menlo, monospace; word-break: break-word; }
 .voice-dbg[hidden] { display: none; }
+.no-voice .voice-only, .no-voice #micBtn, .no-voice #voiceDbg { display: none !important; }

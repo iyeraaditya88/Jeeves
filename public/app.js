@@ -3,7 +3,9 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const APP_VERSION = '2026.12.03-voice5';
+const APP_VERSION = '2026.12.03-6';
+const VOICE_ENABLED = false;   // voice mode + read-aloud are hidden for now
+if (!VOICE_ENABLED) document.documentElement.classList.add('no-voice');
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
 const MAX_IMG = 1024, MAX_FRAME = 768, THUMB = 200;
 const ICON = {
@@ -278,7 +280,7 @@ function paintBot(el, m, live, isLast) {
   foot.innerHTML = `${m.text ? `<button class="act" data-act="copy" title="Copy">${ICON.copy}<span class="lbl">Copy</span></button>
     <div class="dd"><button class="act" data-act="dl" aria-haspopup="menu" title="Download">${ICON.down}<span class="lbl">Download</span></button></div>
     ${stripMemory(m.text).length > 1200 ? `<button class="act" data-act="panel" title="Open in side panel">${ICON.expand}<span class="lbl">Expand</span></button>` : ''}
-    ${'speechSynthesis' in window ? `<button class="act" data-act="speak" title="Read aloud">${ICON.speak}<span class="lbl">${S.speaking === m.id ? 'Stop' : 'Listen'}</span></button>` : ''}
+    ${VOICE_ENABLED && 'speechSynthesis' in window ? `<button class="act" data-act="speak" title="Read aloud">${ICON.speak}<span class="lbl">${S.speaking === m.id ? 'Stop' : 'Listen'}</span></button>` : ''}
     ${navigator.share ? `<button class="act" data-act="share" title="Share">${ICON.share}<span class="lbl">Share</span></button>` : ''}` : ''}
     ${isLast ? `<button class="act" data-act="regen" title="Regenerate">${ICON.redo}<span class="lbl">Retry</span></button>` : ''}
     ${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}
@@ -1288,7 +1290,7 @@ function readyToTalk() {
 /* ----- troubleshooting readout (Settings → Voice troubleshooting) ----- */
 function vdbg(patch) {
   Object.assign(V.dbg, patch);
-  const el = $('voiceDbg'); if (!el || !P.voiceDebug) { if (el) el.hidden = true; return; }
+  const el = $('voiceDbg'); if (!el || !P.voiceDebug || !VOICE_ENABLED) { if (el) el.hidden = true; return; }
   const d = V.dbg; el.hidden = false;
   el.textContent = `v${APP_VERSION} · ${standalone() ? 'app' : 'browser'} · ${isIOS ? 'iOS' : 'other'} · state ${d.state || '-'} · start ${d.started ? 'yes' : 'no'} · results ${d.n || 0} · words ${d.words || 0} · changed ${d.since != null ? (d.since / 1000).toFixed(1) + 's ago' : '-'} · final ${d.final ? 'yes' : 'no'} · end ${d.ends || 0} · err ${d.err || '-'} · sent ${d.sent || 0}`;
 }
@@ -1455,7 +1457,7 @@ function voiceAfterReply(bm) {
 }
 (function setupVoice() {
   const btn = $('micBtn'); if (!btn) return;
-  if (!SpeechRec) { btn.hidden = true; return; }
+  if (!SpeechRec || !VOICE_ENABLED) { btn.hidden = true; return; }
   btn.addEventListener('click', () => {
     if (V.on && V.state === 'listen') {
       const t = input.value.trim();
@@ -1631,7 +1633,7 @@ function tourSlides() {
   const sl = [
     ['🛎️', 'Hi, I’m Alfred', 'A private AI assistant that runs on a home PC, not a big tech server. Ask me anything: questions, plans, writing, ideas.'],
     ['🌐', 'Fresh info, or careful thinking', '<b>Web</b>: I search automatically when a question needs current info; turn it on to always search.<br><b>Think</b>: slower, more careful answers for hard problems.'],
-    ['📎', 'Photos, docs and voice', 'Attach photos, PDFs, Word or PowerPoint files. Ask me to edit a photo’s look, then download it. Tap 🎤 to talk instead of type, or type <b>/</b> for quick prompts.'],
+    ['📎', 'Photos, docs and voice', 'Attach photos, PDFs, Word or PowerPoint files. Ask me to edit a photo’s look, then download it. Type <b>/</b> for quick prompts.'],
     ['🔒', 'Your chats stay yours', 'Your chats are private to your login, stored encrypted, and waiting for you on any device you sign in on.'],
     ['✨', 'Less repeating yourself', 'If you mention things like your name or what you like, I can keep a note so you don’t have to say it again. You’ll see a small note each time, with Undo, and you can view, delete or switch this off anytime in <b>Settings → Memory</b>.'],
   ];
