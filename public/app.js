@@ -236,7 +236,7 @@ function userEl(m) {
 }
 function botEl(m, isLast) {
   const el = document.createElement('div'); el.className = 'msg bot'; el.dataset.id = m.id;
-  el.innerHTML = `<div class="ava" aria-hidden="true">🎩</div><div class="body"><div class="steps"></div><div class="content md"></div><div class="extra"></div><div class="foot"></div></div>`;
+  el.innerHTML = `<div class="ava" aria-hidden="true"><img src="/icon.svg" alt=""></div><div class="body"><div class="steps"></div><div class="content md"></div><div class="extra"></div><div class="foot"></div></div>`;
   paintBot(el, m, false, isLast);
   return el;
 }

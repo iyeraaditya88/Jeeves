@@ -20,7 +20,8 @@
   body { overflow: auto; }
   .wrap { min-height: 100dvh; display: grid; place-items: center; padding: 24px 18px; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
   .card { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 22px; padding: 30px 26px 26px; box-shadow: var(--shadow-lg); animation: rise .35s var(--ease); }
-  .big { width: 56px; height: 56px; border-radius: 17px; background: linear-gradient(135deg, #4f6ef7, #9a5cf5); display: grid; place-items: center; font-size: 28px; color: #fff; box-shadow: var(--shadow); margin-bottom: 16px; }
+  .big { width: 56px; height: 56px; border-radius: 17px; overflow: hidden; display: grid; place-items: center; font-size: 28px; color: #fff; box-shadow: var(--shadow); margin-bottom: 16px; }
+  .big img { width: 100%; height: 100%; display: block; }
   h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -.02em; }
   .sub { margin: 0 0 22px; color: var(--muted); font-size: 14.5px; }
   label { display: block; font-size: 13px; font-weight: 600; margin: 14px 0 6px; }
@@ -42,7 +43,7 @@
 <body>
 <div class="wrap">
   <form class="card" id="f" novalidate>
-    <div class="big">🎩</div>
+    <div class="big"><img src="/icon.svg" alt=""></div>
     <h1>Welcome to Jeeves</h1>
     <p class="sub">A private AI assistant. Sign in with the login you were given.</p>
     <label for="u">Username</label>
