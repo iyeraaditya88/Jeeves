@@ -24,7 +24,7 @@ export default {
       stream: true,
       max_output_tokens: Math.min(Math.max(parseInt(b.max_output_tokens, 10) || 4096, 1), env.maxOutputTokens),
     };
-    if (typeof b.system_prompt === 'string') body.system_prompt = b.system_prompt.slice(0, 8000);
+    if (typeof b.system_prompt === 'string') body.system_prompt = b.system_prompt.slice(0, 16000);
     if (Number.isFinite(b.temperature)) body.temperature = Math.min(Math.max(b.temperature, 0), 2);
     if (ALLOWED_REASONING.has(b.reasoning)) body.reasoning = b.reasoning;
     if (typeof b.previous_response_id === 'string' && /^resp_[A-Za-z0-9]+$/.test(b.previous_response_id)) {

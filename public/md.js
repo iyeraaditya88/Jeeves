@@ -36,6 +36,7 @@ function md(src) {
       while (i < lines.length && !lines[i].trim().startsWith(fence)) code.push(lines[i++]);
       i++;
       if (lang === 'memory') { out.push(`<div class="mem-slot" data-spec="${esc(code.join('\n'))}"></div>`); continue; }
+      if (lang === 'mermaid' || lang === 'chart') { out.push(`<div class="dg-slot" data-kind="${lang}" data-spec="${esc(code.join('\n'))}"></div>`); continue; }
       if (lang === 'photo-edit') { out.push(`<div class="pe-slot" data-spec="${esc(code.join('\n'))}"></div>`); continue; }
       out.push(`<div class="code"><div class="bar"><span>${esc(lang || 'code')}</span><button class="act copy-code" type="button" aria-label="Copy code">${MD_COPY}<span class="lbl">Copy</span></button><button class="act open-code" type="button" aria-label="Open in side panel" title="Open in side panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button></div><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
       continue;

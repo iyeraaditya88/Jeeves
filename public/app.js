@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const APP_VERSION = '2026.12.03-7';
+const APP_VERSION = '2026.12.03-8';
 const VOICE_ENABLED = false;   // voice mode + read-aloud are hidden for now
 if (!VOICE_ENABLED) document.documentElement.classList.add('no-voice');
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
@@ -218,11 +218,14 @@ function userEl(m) {
 function followUps(m) {
   const t = stripMemory(m.text), chips = [];
   if (m.meta?.finish === 'length' || m.meta?.stopped) chips.push(['Continue', 'Continue exactly where you left off.', 'go']);
-  if (/```(?!photo-edit|memory)/.test(t)) chips.push(['Explain the code', 'Explain this code step by step.'], ['Add comments', 'Add helpful comments to the code.']);
-  else if (/```photo-edit/.test(t)) chips.push(['Stronger', 'Make the effect stronger.'], ['Subtler', 'Make it subtler.'], ['Try another look', 'Try a completely different look.']);
+  const hasViz = /```(mermaid|chart)\b/.test(t), hasPE = /```photo-edit/.test(t);
+  const hasCode = /```/.test(t.replace(/```(mermaid|chart|photo-edit|memory)\b[\s\S]*?(```|$)/g, ''));
+  if (hasViz) chips.push(['Simplify it', /```chart/.test(t) ? 'Simplify the chart: fewer items, clearer labels.' : 'Simplify the diagram: fewer boxes, shorter labels.'], ['Add more detail', 'Add more detail to the ' + (/```chart/.test(t) ? 'chart.' : 'diagram.')], ['Walk me through it', 'Walk me through it step by step.']);
+  else if (hasCode) chips.push(['Explain the code', 'Explain this code step by step.'], ['Add comments', 'Add helpful comments to the code.']);
+  else if (hasPE) chips.push(['Stronger', 'Make the effect stronger.'], ['Subtler', 'Make it subtler.'], ['Try another look', 'Try a completely different look.']);
   else if ((t.match(/^\s*([-*•]|\d+[.)])\s/gm) || []).length >= 3) chips.push(['Make a checklist', 'Turn this into a checklist I can tick off.'], ['Add timings', 'Add rough timings or dates to each step.']);
-  chips.push(t.length > 1200 ? ['Shorter', 'Make that shorter: keep only the key points.'] : ['More detail', 'Go into more detail.']);
-  if (!/```photo-edit/.test(t)) chips.push(['Explain simply', 'Explain that more simply, like I am new to this.']);
+  if (!hasViz) chips.push(t.length > 1200 ? ['Shorter', 'Make that shorter: keep only the key points.'] : ['More detail', 'Go into more detail.']);
+  if (!hasPE && !hasViz) chips.push(['Explain simply', 'Explain that more simply, like I am new to this.']);
   return `<div class="fu">${chips.slice(0, 4).map(([l, p, k]) => `<button type="button" class="fu-chip${k ? ' go' : ''}" data-act="fu" data-prompt="${esc(p)}">${k ? '▶ ' : ''}${esc(l)}</button>`).join('')}</div>`;
 }
 function botEl(m, isLast) {
@@ -263,7 +266,7 @@ function paintBot(el, m, live, isLast) {
     extra.innerHTML = '';
   } else {
     if (live) paintLive(content, m.shown ?? m.text);
-    else { content.innerHTML = md(m.text); delete content.dataset.done; content.querySelectorAll('.pe-slot').forEach((slot, k) => mountPhotoEditor(slot, m, k)); content.querySelectorAll('.mem-slot').forEach((slot, k) => mountMemory(slot, m, k)); }
+    else { content.innerHTML = md(m.text); delete content.dataset.done; content.querySelectorAll('.pe-slot').forEach((slot, k) => mountPhotoEditor(slot, m, k)); content.querySelectorAll('.mem-slot').forEach((slot, k) => mountMemory(slot, m, k)); window.AlfredViz?.mount(content, { fix: isLast }); }
     const srcs = []; const seen = new Set();
     (m.tools || []).forEach(t => (t.sources || []).forEach(s => { const d = domainOf(s.url); if (!seen.has(d)) { seen.add(d); srcs.push(s); } }));
     extra.innerHTML = !live && srcs.length ? `<div class="src-list" style="padding:2px 0 0">${srcs.slice(0, 6).map(srcChip).join('')}</div>` : '';
@@ -398,7 +401,7 @@ function stripMemory(t) { return String(t || '').replace(/\n*```memory[\s\S]*?(`
 
 function systemPrompt(web) {
   const base = (P.system || '').trim();
-  let s = `You are Alfred, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.${memoryPrompt()}
+  let s = `You are Alfred, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.
 
 Your training data ends around 2025, so it is out of date for anything that changes: who plays for or runs something, scores, standings, prices, releases, news, laws, rankings and anyone's current role. When the tavily_search tool is available, search before answering such questions. When it isn't, answer from what you know but say plainly that it is as of your training data (around 2025) and may have changed, and suggest turning on Web. Never present remembered facts as current, and never invent recent events, stats or quotes.
 
@@ -406,8 +409,18 @@ Photo editing: you can't output images, but this app edits the user's photos for
 \`\`\`photo-edit
 {"exposure": 10, "contrast": 25, "saturation": -100, "vignette": 35, "grain": 20}
 \`\`\`
-The app shows a preview, sliders and a download button. Never offer LUTs, presets, code or app instructions instead. You can't add, remove or replace things in a photo (objects, people, backgrounds, text); say so briefly and offer what you can do. If no photo has been shared yet, ask for one.`;
+The app shows a preview, sliders and a download button. Never offer LUTs, presets, code or app instructions instead. You can't add, remove or replace things in a photo (objects, people, backgrounds, text); say so briefly and offer what you can do. If no photo has been shared yet, ask for one.
+
+Diagrams and charts: this app draws them for you from code blocks. When the user asks for a flowchart, diagram, process, decision tree, timeline, mind map, org chart or sequence, or when a picture would clearly explain a process better than words, include a fenced code block whose language is mermaid with valid Mermaid syntax. Keep diagrams small (about 12 nodes or fewer) with short labels. Put any label containing punctuation or spaces-with-symbols in double quotes, like A["Wake up (7am)"] --> B{"Coffee?"}. Prefer flowchart TD (top to bottom, best on phones; use LR only for 4 or fewer steps), sequenceDiagram, timeline, mindmap or pie. Example:
+\`\`\`mermaid
+flowchart LR
+  A["Idea"] --> B{"Worth it?"}
+  B -->|Yes| C["Build it"]
+  B -->|No| D["Drop it"]
+\`\`\`
+When the user asks for a chart or graph of numbers, include a fenced code block whose language is chart, containing JSON: {"type": "bar", "title": "…", "labels": ["…"], "series": [{"name": "…", "data": [1, 2]}], "x": "x-axis label", "y": "y-axis label"}. type is one of bar, hbar, line, area, pie, doughnut; each series has one number per label; add "stacked": true for stacked bars. Only chart real numbers from the conversation, the user's files or search results, never made-up data; if you don't have the numbers, say so or search. Add a sentence or two around the diagram or chart about what it shows. Never tell the user to paste the code into another tool or website: the app draws it right here.`;
   if (web) s += `\nYou can search the web with tavily_search. Use it for anything current (news, weather, prices, scores, deals, recent events). Trust results that match today's date and ignore older ones. Give exact figures and times from the best source and name the source. When you call tavily_search, pass max_results: 3 and search_depth: "basic" unless the question truly needs more, and search once unless the first results are clearly not enough.`;
+  s += memoryPrompt();
   return s;
 }
 
@@ -1666,7 +1679,7 @@ $('tourBtn').addEventListener('click', () => { $('meMenu').hidden = true; closeD
 /* ================= read aloud ================= */
 function plainText(md) {
   return stripMemory(md || '')
-    .replace(/```photo-edit[\s\S]*?```/g, '')
+    .replace(/```(photo-edit|mermaid|chart)[\s\S]*?```/g, '')
     .replace(/```[\s\S]*?```/g, ' (code omitted) ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '• ').replace(/^\s*>\s?/gm, '')

@@ -33,6 +33,7 @@
 <body>
 <main class="sh-wrap" id="root"><div class="sh-err">Loading…</div></main>
 <script src="/md.js"></script>
+<script src="/viz.js"></script>
 <script>
 (async () => {
   const root = document.getElementById('root');
@@ -50,6 +51,7 @@
         : `<div class="sh-msg bot"><div class="ava"><img src="/icon.svg" alt=""></div><div class="md">${md(m.text)}</div></div>`;
     }).join('') +
     `<div class="sh-foot">Alfred is a private, invite-only AI assistant.</div>`;
+  window.AlfredViz?.mount(root);
 })();
 </script>
 </body>

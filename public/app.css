@@ -466,3 +466,29 @@ html[data-size="xl"] #thread { font-size: 19.5px; }
 .voice-dbg { max-width: var(--maxw); margin: 0 auto 6px; padding: 6px 10px; border-radius: 10px; background: #111; color: #9fef9f; font: 11.5px/1.4 ui-monospace, Menlo, monospace; word-break: break-word; }
 .voice-dbg[hidden] { display: none; }
 .no-voice .voice-only, .no-voice #micBtn, .no-voice #voiceDbg { display: none !important; }
+
+/* ============ diagrams + charts (viz.js) ============ */
+.dg-slot { margin: 6px 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.dg-slot:empty { border-style: dashed; padding: 14px; }
+.dg-slot:empty::before { content: "🧭 Drawing…"; color: var(--muted); font-size: 14px; }
+.dg-slot[data-kind="chart"]:empty::before { content: "📊 Drawing chart…"; }
+.dg-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.dg-tools { display: flex; gap: 2px; }
+.dg-tools .act { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; font-size: 12px; }
+.dg-tools .act svg { width: 15px; height: 15px; }
+.dg-tools .act.done { color: var(--ok); }
+.dg-stage { padding: 14px; overflow-x: auto; display: flex; justify-content: safe center; min-height: 40px; -webkit-overflow-scrolling: touch; }
+.dg-stage > svg { flex: none; }
+.dg-stage > svg { width: 100%; height: auto; }
+.dg-canvas { position: relative; width: 100%; }
+.dg-loading { color: var(--muted); font-size: 14px; align-self: center; }
+.dg-src { display: none; margin: 0; padding: 12px 14px; border-top: 1px solid var(--line); background: var(--code-bg); overflow-x: auto; font: 12.5px/1.55 var(--mono); max-height: 320px; }
+.dg-src code { background: none; border: 0; padding: 0; }
+.dg-slot.show-code .dg-src { display: block; }
+.dg-slot.show-code .dg-code { color: var(--accent); }
+.dg-error .dg-stage { display: none; }
+.dg-error .dg-png { display: none; }
+.dg-err { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; font-size: 13.5px; color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
+.dg-err button { border: 1px solid var(--line2); background: var(--panel); color: var(--text); border-radius: 99px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.dg-err button:hover { border-color: var(--accent); }
+@media (max-width: 600px) { .dg-tools .act .lbl { display: none; } .dg-stage { padding: 10px; } }
