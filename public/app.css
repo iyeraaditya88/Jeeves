@@ -460,3 +460,6 @@ html[data-size="xl"] #thread { font-size: 19.5px; }
 .pal-item.on, .pal-item:hover { background: var(--line); }
 .pal-hint { padding: 8px 14px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; }
 .round.mic.vwait { color: #e5484d; background: rgba(229,72,77,.12); box-shadow: inset 0 0 0 1.5px rgba(229,72,77,.6); }
+.round.mic.vready { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); animation: micReady 1.6s ease-in-out infinite; }
+@keyframes micReady { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .round.mic.vready { animation: none; } }

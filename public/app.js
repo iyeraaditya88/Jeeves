@@ -1258,66 +1258,83 @@ setInterval(() => { if (document.visibilityState === 'visible') pullChats(); }, 
    so every turn uses a fresh recognizer, and a watchdog recovers if Safari never reports the end. */
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const V = { on: false, rec: null, listening: false, base: '', heard: '', silence: 0, watchdog: 0, misses: 0 };
-function micState(state) {   // 'off' | 'listen' | 'wait'
-  const b = $('micBtn'); if (!b) return;
-  b.classList.toggle('rec', state === 'listen'); b.classList.toggle('vwait', state === 'wait');
+const V = { on: false, rec: null, state: 'off', base: '', heard: '', silence: 0, watchdog: 0, startT: 0, misses: 0, hinted: false };
+function micState(state) {   // 'off' | 'listen' | 'wait' (Alfred thinking/speaking) | 'ready' (tap to talk)
+  V.state = state; const b = $('micBtn'); if (!b) return;
+  b.classList.toggle('rec', state === 'listen'); b.classList.toggle('vwait', state === 'wait'); b.classList.toggle('vready', state === 'ready');
   b.setAttribute('aria-pressed', String(state !== 'off'));
-  b.title = state === 'off' ? 'Talk to Alfred' : 'Stop voice mode';
+  b.title = { off: 'Talk to Alfred', listen: 'Listening… tap to stop', wait: 'Tap to interrupt and talk', ready: 'Tap to talk' }[state];
 }
 function stopVoice() { endVoice(); }
+function sendForm() { const f = $('form'); if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); }
+function dropRec() { const r = V.rec; V.rec = null; clearTimeout(V.silence); clearTimeout(V.watchdog); clearTimeout(V.startT); if (r) { r.onstart = r.onend = r.onresult = r.onerror = null; try { r.abort(); } catch {} } }
 function endVoice(msg) {
-  V.on = false; clearTimeout(V.silence); clearTimeout(V.watchdog);
-  const r = V.rec; V.rec = null; V.listening = false;
-  if (r) { r.onend = r.onresult = r.onerror = null; try { r.abort(); } catch {} }
-  try { speechSynthesis.cancel(); } catch {}
+  V.on = false; dropRec(); try { speechSynthesis.cancel(); } catch {}
   micState('off'); if (msg) toast(msg, '', 2200);
 }
-function listen() {
+function readyToTalk() {   // the browser wouldn't start the mic by itself: wait for a tap
+  dropRec(); if (!V.on) return; micState('ready');
+  if (!V.hinted) { V.hinted = true; toast('Tap 🎤 to reply', '', 2200); }
+}
+function listen(fromTap = false) {
   if (!V.on) return;
-  if (V.rec) { const old = V.rec; V.rec = null; old.onend = old.onresult = old.onerror = null; try { old.abort(); } catch {} }
+  dropRec();
   const r = new SpeechRec(); V.rec = r; V.heard = '';
   r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = !isIOS; r.maxAlternatives = 1;
   V.base = input.value.trim() ? input.value.replace(/\s*$/, ' ') : '';
-  const finishUtterance = () => { clearTimeout(V.silence); try { r.stop(); } catch {} };
-  r.onstart = () => { V.listening = true; micState('listen'); };
+  let started = false;
+  const said = () => { const t = input.value.trim(); return t && t !== V.base.trim(); };
+  // Send as soon as you pause: don't wait for Safari to report the end (iPhones often don't, or do it late)
+  const submitHeard = () => { if (V.rec !== r || !said()) return; dropRec(); V.misses = 0; micState('wait'); sendForm(); };
+  r.onstart = () => { started = true; clearTimeout(V.startT); micState('listen'); };
   r.onresult = e => {
     let txt = ''; for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
     V.heard = txt.trim(); input.value = V.base + txt.replace(/^\s+/, ''); autosize(); updateSend();
-    clearTimeout(V.silence); V.silence = setTimeout(finishUtterance, 1500);   // a pause of 1.5 s = you're done
+    clearTimeout(V.silence); V.silence = setTimeout(submitHeard, 1300);   // a 1.3 s pause = done
     clearTimeout(V.watchdog); V.watchdog = setTimeout(() => r.onend?.(), 9000);
   };
   r.onerror = e => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-      endVoice(); toast(standalone() && isIOS ? 'Tap 🎤 to talk again (iPhone needs a tap each time in the home-screen app).' : 'Allow microphone access to talk to Alfred.', 'err', 4500);
+    if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e.error)) {
+      if (fromTap) endVoice(e.error === 'audio-capture' ? 'The microphone is busy. Try again.' : 'Allow microphone access to talk to Alfred.');
+      else readyToTalk();
     }
   };
   r.onend = () => {
-    if (V.rec !== r) return;   // already replaced
-    clearTimeout(V.silence); clearTimeout(V.watchdog); V.rec = null; V.listening = false;
+    if (V.rec !== r) return;
+    dropRec();
     if (!V.on) return;
-    if (V.heard && input.value.trim()) { V.misses = 0; micState('wait'); $('form').requestSubmit(); return; }
-    if (++V.misses >= 2) { endVoice('Voice mode off'); return; }   // nothing heard twice: stop quietly
-    listen();
+    if (said()) { V.misses = 0; micState('wait'); sendForm(); return; }
+    if (!started) { readyToTalk(); return; }
+    if (++V.misses >= 2) { endVoice('Voice mode off'); return; }
+    listen(fromTap);
   };
-  clearTimeout(V.watchdog); V.watchdog = setTimeout(() => { if (V.rec === r && !V.heard) r.onend?.(); }, 8000);
-  try { r.start(); } catch { setTimeout(() => V.on && V.rec === r && listen(), 300); }
+  // if the mic never actually starts (common on iPhone without a tap), fall back to tap-to-talk
+  V.startT = setTimeout(() => { if (V.rec === r && !started) { if (fromTap) { dropRec(); listen(false); } else readyToTalk(); } }, fromTap ? 2500 : 1800);
+  V.watchdog = setTimeout(() => { if (V.rec === r && !V.heard) r.onend?.(); }, 9000);
+  micState('listen');
+  try { r.start(); } catch { if (fromTap) endVoice('Could not start the microphone. Try again.'); else readyToTalk(); }
 }
 function speakText(text, done) {
-  const synth = window.speechSynthesis; if (!synth || !text) { done?.(); return; }
+  const synth = window.speechSynthesis; let fired = false;
+  const end = () => { if (fired) return; fired = true; clearInterval(poll); clearTimeout(cap); done?.(); };
+  if (!synth || !text) { done?.(); return; }
   synth.cancel();
   const parts = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g)?.reduce((a, p) => { if (a.length && (a[a.length - 1] + p).length < 220) a[a.length - 1] += p; else a.push(p); return a; }, []).filter(p => p.trim()) || [text];
   let left = parts.length;
   parts.forEach(p => {
     const u = new SpeechSynthesisUtterance(p.trim()); u.lang = navigator.language || 'en-US'; u.rate = 1.03;
-    u.onend = u.onerror = () => { if (--left === 0) done?.(); };
+    u.onend = u.onerror = () => { if (--left === 0) end(); };
     synth.speak(u);
   });
+  // Safari sometimes never reports the end: watch `speaking`, and cap by length
+  let quiet = 0;
+  const poll = setInterval(() => { if (!synth.speaking && !synth.pending) { if (++quiet >= 2) end(); } else quiet = 0; }, 400);
+  const cap = setTimeout(end, 2500 + text.length * 75);
 }
 // called when a reply finishes
 function voiceAfterReply(bm) {
   if (!V.on) return;
-  const resume = () => { if (V.on) setTimeout(listen, 250); };
+  const resume = () => { if (V.on && V.state === 'wait') setTimeout(() => V.on && V.state === 'wait' && listen(false), isIOS ? 600 : 250); };
   if (P.voiceSpeak && !bm.error && bm.text) { micState('wait'); speakText(plainText(bm.text), resume); }
   else resume();
 }
@@ -1325,11 +1342,16 @@ function voiceAfterReply(bm) {
   const btn = $('micBtn'); if (!btn) return;
   if (!SpeechRec) { btn.hidden = true; return; }
   btn.addEventListener('click', () => {
-    if (V.on) { const typed = input.value.trim(); endVoice(); if (typed) saveDraft(); return; }
+    if (V.on && V.state === 'listen') { const typed = input.value.trim(); endVoice(); if (typed) saveDraft(); return; }
+    if (V.on && (V.state === 'wait' || V.state === 'ready')) {   // interrupt Alfred / reply after a pause
+      if (S.controller) { toast('Alfred is still answering. Tap again when he’s done, or press Stop.'); return; }
+      try { speechSynthesis.cancel(); } catch {}
+      V.misses = 0; listen(true); return;
+    }
     if (S.controller) { toast('Wait for Alfred to finish first'); return; }
-    V.on = true; V.misses = 0;
-    try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch {}   // unlocks speech on iPhone during the tap
-    listen();
+    V.on = true; V.misses = 0; V.hinted = false;
+    try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}   // unlocks speech on iPhone during the tap
+    listen(true);
   });
 })();
 
