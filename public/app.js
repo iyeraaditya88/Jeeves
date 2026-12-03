@@ -1412,8 +1412,9 @@ function tourSlides() {
   const sl = [
     ['🛎️', 'Hi, I’m Alfred', 'A private AI assistant that runs on a home PC, not a big tech server. Ask me anything: questions, plans, writing, ideas.'],
     ['🌐', 'Fresh info, or careful thinking', '<b>Web</b>: I search automatically when a question needs current info; turn it on to always search.<br><b>Think</b>: slower, more careful answers for hard problems.'],
-    ['📎', 'Photos, docs and voice', 'Attach photos, PDFs, Word or PowerPoint files. Ask me to edit a photo’s look, then download it. Tap 🎤 to talk instead of type.'],
-    ['🧠', 'I remember, everywhere', 'Tell me about yourself and I’ll remember it (you can see or delete it in Settings). Your chats sync across your devices. Type <b>/</b> for quick prompts.'],
+    ['📎', 'Photos, docs and voice', 'Attach photos, PDFs, Word or PowerPoint files. Ask me to edit a photo’s look, then download it. Tap 🎤 to talk instead of type, or type <b>/</b> for quick prompts.'],
+    ['🔒', 'Your chats stay yours', 'Your chats are private to your login, stored encrypted, and waiting for you on any device you sign in on.'],
+    ['✨', 'Less repeating yourself', 'If you mention things like your name or what you like, I can keep a note so you don’t have to say it again. You’ll see a small note each time, with Undo, and you can view, delete or switch this off anytime in <b>Settings → Memory</b>.'],
   ];
   if (!standalone()) sl.push(['📱', 'Put me on your home screen', ios ? 'In Safari, tap the <b>Share</b> button, then <b>Add to Home Screen</b>. I’ll open like an app.' : (installEvt ? 'Tap <b>Install</b> below to add me to your home screen or desktop.' : 'In your browser menu, choose <b>Install app</b> or <b>Add to Home screen</b>.')]);
   return sl;
