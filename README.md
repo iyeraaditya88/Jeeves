@@ -24,6 +24,7 @@ Friend ──login──► Vercel (this repo) ──Bearer LMS_TOKEN──► h
 | `api/chat.js` | Streams `/api/v1/chat` from LM Studio |
 | `api/extract.js` | Text from PDF / DOCX / PPTX |
 | `api/export-docx.js` | Markdown → Word |
+| `api/analytics.js`, `public/admin.html` | Usage analytics (admins only) |
 | `scripts/hash-password.mjs` | Creates entries for `USERS` |
 | `scripts/dev-server.mjs` | Local stand-in for Vercel |
 
@@ -38,15 +39,24 @@ Friend ──login──► Vercel (this repo) ──Bearer LMS_TOKEN──► h
 | `ALLOWED_MODELS` | `qwen/qwen3.5-9b` | Comma-separated. Empty = any model LM Studio lists |
 | `MAX_OUTPUT_TOKENS` | `8192` | Optional cap per reply |
 | `LMS_SEARCH_PLUGIN` | `mcp/web-search` | Optional; name of the search server in LM Studio's `mcp.json` |
+| `ADMINS` | `aadi-iyer` | Comma-separated usernames who can open `/admin.html` |
+| `BLOB_READ_WRITE_TOKEN` | (set by Vercel) | Added automatically when a **private Blob store** is connected; enables analytics |
 
 **Add / remove a friend:** edit `USERS` and redeploy. Removing someone revokes access immediately.
+
+## Analytics
+
+`/admin.html` (admins only, also linked from the chat sidebar) shows logins, sessions and queries per user,
+queries per day and recent sessions. A session starts at login, or at the first query after 30 minutes idle;
+its length is the number of queries. Only counts and timestamps are stored (in a private Vercel Blob store),
+never message text. Without a connected Blob store, analytics is off and the app works normally.
 
 ## Run locally
 
 ```bash
 npm install
 LMS_URL=http://10.0.0.58:1234 LMS_TOKEN=$LMS_TOKEN SESSION_SECRET=dev \
-USERS="$(npm run -s hash-password -- me test123)" node scripts/dev-server.mjs
+USERS="$(npm run -s hash-password -- me test123)" ADMINS=me ANALYTICS_DIR=./.analytics node scripts/dev-server.mjs
 # open http://localhost:3000 and sign in as me / test123
 ```
 

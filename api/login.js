@@ -1,4 +1,5 @@
-import { json, verifyPassword, makeSessionCookie, configError } from './_lib.js';
+import { json, verifyPassword, makeSessionCookie, configError, background } from './_lib.js';
+import { recordLogin } from './_analytics.js';
 
 export default {
   async fetch(request) {
@@ -12,6 +13,7 @@ export default {
       await new Promise(r => setTimeout(r, 800)); // slow down password guessing
       return json({ error: 'Wrong username or password' }, 401);
     }
+    await background(recordLogin(user));
     return json({ ok: true, user }, 200, { 'Set-Cookie': makeSessionCookie(user) });
   },
 };

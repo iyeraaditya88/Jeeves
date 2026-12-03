@@ -12,6 +12,8 @@
     "dev": "node scripts/dev-server.mjs"
   },
   "dependencies": {
+    "@vercel/blob": "^2.9.0",
+    "@vercel/functions": "^3.12.1",
     "fflate": "^0.8.3",
     "unpdf": "^2.2.3"
   }

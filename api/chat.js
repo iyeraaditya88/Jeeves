@@ -1,12 +1,13 @@
 // Streams a chat turn from LM Studio's /api/v1/chat back to the browser.
 // The request is rebuilt from an allowlist so friends can't change server-side behaviour
 // (e.g. attach arbitrary MCP servers, force huge context reloads, or use other models).
-import { json, requireUser, lms, env, upstreamError } from './_lib.js';
+import { json, requireUser, lms, env, upstreamError, background } from './_lib.js';
+import { recordQuery, describeInput } from './_analytics.js';
 
 const ALLOWED_REASONING = new Set(['off', 'low', 'medium', 'high', 'on']);
 
 export default {
-  fetch: requireUser(async (request) => {
+  fetch: requireUser(async (request, user) => {
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
     let b;
     try { b = await request.json(); } catch { return json({ error: 'Bad request' }, 400); }
@@ -34,6 +35,7 @@ export default {
       body.integrations = [{ type: 'plugin', id: env.searchPlugin, allowed_tools: ['tavily_search'] }];
     }
 
+    const meta = describeInput(body.input, b.web === true);
     let upstream;
     try {
       upstream = await lms('/api/v1/chat', {
@@ -42,13 +44,15 @@ export default {
         body: JSON.stringify(body),
         signal: request.signal,
       });
-    } catch (e) { return upstreamError(e); }
+    } catch (e) { await background(recordQuery(user, { ...meta, ok: false })); return upstreamError(e); }
 
     if (!upstream.ok) {
+      await background(recordQuery(user, { ...meta, ok: false }));
       let msg = await upstream.text();
       try { msg = JSON.parse(msg).error.message || msg; } catch {}
       return json({ error: msg.slice(0, 600) }, upstream.status === 401 ? 502 : upstream.status);
     }
+    await background(recordQuery(user, { ...meta, ok: true }));
     return new Response(upstream.body, {
       status: 200,
       headers: {

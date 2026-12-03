@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jeeves · Analytics</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --muted:#8a92a6; --accent:#7aa2ff; --ok:#3ddc84; --danger:#ff6b6b; --bar:#5b7fd6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  a { color: var(--accent); text-decoration: none; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--muted); border: 0; padding: 6px 12px; font: inherit; cursor: pointer; }
+  .seg button.on { background: var(--panel); color: var(--text); font-weight: 600; }
+  .ghost { background: transparent; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .tile .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .tile .v { font-size: 26px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 18px; }
+  .chart { display: flex; align-items: flex-end; gap: 3px; height: 150px; padding-top: 18px; }
+  .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; position: relative; }
+  .col .b { width: 100%; max-width: 26px; background: var(--bar); border-radius: 4px 4px 0 0; min-height: 0; }
+  .col .n { font-size: 10px; color: var(--muted); margin-bottom: 2px; font-variant-numeric: tabular-nums; }
+  .axis { display: flex; gap: 3px; margin-top: 6px; }
+  .axis span { flex: 1; text-align: center; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 500; }
+  td.num, th.num { text-align: right; }
+  .scroll { overflow-x: auto; }
+  .ubar { display: inline-block; height: 8px; background: var(--bar); border-radius: 4px; vertical-align: middle; margin-left: 8px; }
+  .pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.live { color: var(--ok); border-color: var(--ok); }
+  .pill.login { color: var(--accent); border-color: #34467a; }
+  .muted { color: var(--muted); }
+  .err { color: var(--danger); }
+  .note { font-size: 12px; color: var(--muted); margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div><h1>📊 Jeeves analytics</h1><div class="muted" id="sub">Loading…</div></div>
+    <div class="controls">
+      <div class="seg" id="range">
+        <button data-d="1">24h</button><button data-d="7">7 days</button><button data-d="30" class="on">30 days</button><button data-d="365">All</button>
+      </div>
+      <button class="ghost" id="refresh" title="Refresh">↻</button>
+      <a class="ghost" href="/">← Chat</a>
+    </div>
+  </header>
+
+  <div id="msg"></div>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="card">
+    <h2>Queries per day</h2>
+    <div class="chart" id="chart"></div>
+    <div class="axis" id="axis"></div>
+  </div>
+
+  <div class="card">
+    <h2>Users</h2>
+    <div class="scroll"><table id="users"></table></div>
+    <div class="note">A <b>session</b> starts at login, or at the first query after <span id="idle">30</span> minutes of no queries. Session length = number of queries in it. Sessions counts only sessions with at least one query; logins with no queries still show under Recent sessions.</div>
+  </div>
+
+  <div class="card">
+    <h2>Recent sessions</h2>
+    <div class="scroll"><table id="recent"></table></div>
+    <div class="note">Only counts and times are recorded, never what anyone wrote.</div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+let days = 30;
+
+function ago(t) {
+  if (!t) return '<span class="muted">never</span>';
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return m + ' min ago';
+  const h = Math.round(m / 60); if (h < 24) return h + ' h ago';
+  return Math.round(h / 24) + ' d ago';
+}
+const when = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const dur = m => m < 1 ? '<1 min' : m < 60 ? m + ' min' : (m / 60).toFixed(1) + ' h';
+
+async function load() {
+  $('msg').innerHTML = '';
+  let r;
+  try { r = await fetch(`/api/analytics?days=${days}&tz=${encodeURIComponent(tz)}`); } catch { $('msg').innerHTML = '<p class="err">Network error.</p>'; return; }
+  if (r.status === 401) { location.href = '/login.html'; return; }
+  if (r.status === 403) { $('msg').innerHTML = '<p class="err">Analytics is for admins only.</p>'; $('sub').textContent = ''; return; }
+  const d = await r.json();
+  if (!d.enabled) { $('msg').innerHTML = `<p class="err">${esc(d.error)}</p>`; $('sub').textContent = ''; return; }
+
+  $('sub').textContent = `${d.model || 'All models'} · updated ${new Date(d.generatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  $('idle').textContent = d.idleMinutes;
+  const t = d.totals;
+  $('tiles').innerHTML = [
+    ['Active users', t.activeUsers], ['Logins', t.logins], ['Sessions', t.sessions],
+    ['Queries', t.queries], ['Avg queries / session', t.avgQueriesPerSession], ['Web searches', t.webSearches],
+  ].map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+
+  // Daily chart
+  const max = Math.max(1, ...d.daily.map(x => x.queries));
+  $('chart').innerHTML = d.daily.map(x => `<div class="col" title="${x.day}: ${x.queries} queries, ${x.users} user(s)">
+      ${x.queries ? `<div class="n">${x.queries}</div>` : ''}<div class="b" style="height:${(x.queries / max) * 100}%"></div></div>`).join('');
+  const step = Math.ceil(d.daily.length / 10);
+  $('axis').innerHTML = d.daily.map((x, i) => `<span>${i % step === 0 ? new Date(x.day + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''}</span>`).join('');
+
+  // Users
+  const umax = Math.max(1, ...d.perUser.map(u => u.queries));
+  $('users').innerHTML = `<tr><th>User</th><th class="num">Logins</th><th class="num">Sessions</th><th>Queries</th><th class="num">Avg / session</th><th class="num">🌐 Searches</th><th class="num">📎 Files</th><th>Last seen</th></tr>` +
+    d.perUser.map(u => `<tr><td>${esc(u.user)}${u.removed ? ' <span class="pill">removed</span>' : ''}</td>
+      <td class="num">${u.logins}</td><td class="num">${u.sessions}</td>
+      <td><span style="display:inline-block;min-width:28px;text-align:right">${u.queries}</span><span class="ubar" style="width:${Math.round((u.queries / umax) * 140)}px"></span></td>
+      <td class="num">${u.avgQueriesPerSession || '–'}</td><td class="num">${u.webSearches}</td>
+      <td class="num">${[u.photos + u.documents || '', u.videoFrames ? '🎬' : ''].filter(Boolean).join(' + ') || 0}</td><td>${ago(u.lastSeen)}</td></tr>`).join('');
+
+  // Recent sessions
+  $('recent').innerHTML = d.recent.length ? `<tr><th>User</th><th>Started</th><th>Duration</th><th class="num">Queries</th><th class="num">🌐</th><th class="num">📷</th><th class="num">📄</th><th>How</th><th></th></tr>` +
+    d.recent.map(s => `<tr><td>${esc(s.user)}</td><td>${when(s.start)}</td><td>${dur(s.minutes)}</td>
+      <td class="num"><b>${s.queries}</b></td><td class="num">${s.webSearches || ''}</td><td class="num">${s.photos || ''}</td><td class="num">${s.documents || ''}</td>
+      <td>${s.via === 'login' ? '<span class="pill login">login</span>' : '<span class="pill">returned</span>'}</td>
+      <td>${s.active ? '<span class="pill live">● active</span>' : (s.errors ? `<span class="pill err">${s.errors} failed</span>` : '')}</td></tr>`).join('')
+    : '<tr><td class="muted">No sessions in this period yet.</td></tr>';
+}
+
+$('range').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...$('range').children].forEach(x => x.classList.toggle('on', x === b));
+  days = +b.dataset.d; load();
+});
+$('refresh').addEventListener('click', load);
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

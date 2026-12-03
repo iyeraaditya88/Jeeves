@@ -11,7 +11,20 @@ export const env = {
     return (process.env.ALLOWED_MODELS || '').split(',').map(s => s.trim()).filter(Boolean);
   },
   get sessionDays() { return parseInt(process.env.SESSION_DAYS || '30', 10); },
+  get admins() { return (process.env.ADMINS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean); },
 };
+
+export const isAdmin = user => !!user && env.admins.includes(String(user).toLowerCase());
+
+// Run work after the response is sent (Vercel keeps the function alive for it).
+export async function background(promise) {
+  try {
+    const { waitUntil } = await import('@vercel/functions');
+    waitUntil(promise);
+  } catch {
+    promise.catch(() => {});
+  }
+}
 
 export const COOKIE = 'lms_session';
 
@@ -87,6 +100,11 @@ export function requireUser(handler) {
     if (!user) return json({ error: 'Not signed in' }, 401);
     return handler(request, user);
   };
+}
+
+export function requireAdmin(handler) {
+  return requireUser(async (request, user) =>
+    isAdmin(user) ? handler(request, user) : json({ error: 'Admins only' }, 403));
 }
 
 // Calls LM Studio through the tunnel with the secret token added here, server-side.

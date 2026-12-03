@@ -131,6 +131,7 @@
     </div>
     <div class="row"><input type="checkbox" id="showThink" style="width:auto" checked><span class="small">Show reasoning</span></div>
     <button class="ghost" id="newChat">+ New chat</button>
+    <a class="ghost" id="analyticsLink" href="/admin.html" style="display:none;text-align:center;padding:9px 14px;border-radius:8px;color:var(--text);text-decoration:none;border:1px solid var(--line)">📊 Analytics</a>
     <div class="row small" style="justify-content:space-between">Signed in as <b id="who" style="color:var(--text)">…</b><button class="ghost" id="logout" style="padding:4px 10px;font-size:12px">Log out</button></div>
   </aside>
   <main>
@@ -629,7 +630,7 @@ $('newChat').addEventListener('click', () => {
 });
 $('refresh').addEventListener('click', loadModels);
 api('/api/me').then(r => r.json()).then(i => {
-  $('who').textContent = i.user; if (i.plugin) { PLUGIN = i.plugin; $('pluginName').textContent = 'Live info from the web'; }
+  $('who').textContent = i.user; if (i.isAdmin) $('analyticsLink').style.display = 'block'; if (i.plugin) { PLUGIN = i.plugin; $('pluginName').textContent = 'Live info from the web'; }
   if (i.maxOutputTokens) { MAX_OUT = i.maxOutputTokens; $('maxTokens').max = MAX_OUT; if (+$('maxTokens').value > MAX_OUT) $('maxTokens').value = MAX_OUT; }
   loadModels(); $('input').focus();
 }).catch(() => {});
