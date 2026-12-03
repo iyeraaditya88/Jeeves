@@ -1,6 +1,6 @@
 {
-  "name": "Jeeves",
-  "short_name": "Jeeves",
+  "name": "Alfred",
+  "short_name": "Alfred",
   "description": "A private AI assistant",
   "start_url": "/",
   "scope": "/",

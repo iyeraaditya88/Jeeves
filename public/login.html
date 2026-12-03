@@ -6,11 +6,11 @@
 <meta name="theme-color" content="#fbfaf8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Jeeves">
+<meta name="apple-mobile-web-app-title" content="Alfred">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<title>Jeeves · Sign in</title>
+<title>Alfred · Sign in</title>
 <script>
   try { const t = localStorage.getItem('jeeves:theme'); const v = t ? JSON.parse(t) : 'system';
     document.documentElement.dataset.theme = v === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : v; } catch {}
@@ -44,7 +44,7 @@
 <div class="wrap">
   <form class="card" id="f" novalidate>
     <div class="big"><img src="/icon.svg" alt=""></div>
-    <h1>Welcome to Jeeves</h1>
+    <h1>Welcome to Alfred</h1>
     <p class="sub">A private AI assistant. Sign in with the login you were given.</p>
     <label for="u">Username</label>
     <div class="in"><input id="u" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>

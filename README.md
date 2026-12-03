@@ -1,4 +1,4 @@
-# 🎩 Jeeves
+# 🛎️ Alfred
 
 A private, login-gated web chat for a model running in **LM Studio** on a home PC, deployed on **Vercel**.
 

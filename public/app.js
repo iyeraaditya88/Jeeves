@@ -1,4 +1,4 @@
-/* ================= Jeeves chat client ================= */
+/* ================= Alfred chat client ================= */
 'use strict';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -268,7 +268,7 @@ function paintBot(el, m, live, isLast) {
     extra.innerHTML = `<div class="err-card" role="alert"><span>⚠️</span><span>${esc(m.error)}</span>${isLast ? '<button type="button" data-act="retry">Retry</button>' : ''}</div>`;
   } else if (!m.text && live) {
     const stepLive = (m.think && !m.thinkDone && P.showThink) || (m.tools || []).some(t => t.status !== 'ok' && t.status !== 'fail');
-    content.innerHTML = stepLive ? '' : '<span class="typing" aria-label="Jeeves is typing"><i></i><i></i><i></i></span>';
+    content.innerHTML = stepLive ? '' : '<span class="typing" aria-label="Alfred is typing"><i></i><i></i><i></i></span>';
     extra.innerHTML = '';
   } else {
     if (live) paintLive(content, m.shown ?? m.text);
@@ -369,7 +369,7 @@ async function loadModels() {
   } catch (e) {
     setStatus('bad', 'Offline');
     $('status').title = e.message + ' (click to retry)';
-    if (e.message !== 'Signed out') toast(/reach|PC|fetch/i.test(e.message) ? 'Jeeves is offline: the home PC may be asleep. Try again later.' : e.message, 'err', 5000);
+    if (e.message !== 'Signed out') toast(/reach|PC|fetch/i.test(e.message) ? 'Alfred is offline: the home PC may be asleep. Try again later.' : e.message, 'err', 5000);
     return false;
   }
 }
@@ -382,7 +382,7 @@ function nowString() {
 }
 function systemPrompt(web) {
   const base = (P.system || '').trim();
-  let s = `You are Jeeves, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.`;
+  let s = `You are Alfred, a friendly, helpful assistant. Format answers with Markdown: short paragraphs, headings and bullet lists where they help, tables for comparisons, fenced code blocks for code.${base ? `\n\nThe user's instructions: ${base}` : ''}\n\nCurrent date and time: ${nowString()}. Treat this as the real present moment, not a hypothetical future date.`;
   if (web) s += `\nYou can search the web with tavily_search. Use it for anything current (news, weather, prices, scores, deals, recent events). Trust results that match today's date and ignore older ones. Give exact figures and times from the best source and name the source. When you call tavily_search, pass max_results: 3 and search_depth: "basic" unless the question truly needs more, and search once unless the first results are clearly not enough.`;
   return s;
 }
@@ -731,8 +731,8 @@ function trimChatter(text) {
 }
 function docName(text) {
   const h = text.match(/^#{1,6}\s+(.+)$/m);
-  const base = (h ? h[1] : 'Jeeves ' + new Date().toISOString().slice(0, 10)).replace(/[*_`#]/g, '').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim();
-  return base.replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'Jeeves reply';
+  const base = (h ? h[1] : 'Alfred ' + new Date().toISOString().slice(0, 10)).replace(/[*_`#]/g, '').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim();
+  return base.replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'Alfred reply';
 }
 function download(blob, filename) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.rel = 'noopener';
@@ -872,7 +872,7 @@ addEventListener('keydown', e => {
   applyTheme(); syncMenuBtn();
   if (P.collapsed && !mobile()) app.classList.add('collapsed'); syncMenuBtn();
   setWeb(P.web); setThink(P.think); input.setAttribute('enterkeyhint', P.enterSend ? 'send' : 'enter');
-  if (isTouch) input.placeholder = 'Message Jeeves';
+  if (isTouch) input.placeholder = 'Message Alfred';
   updateSend();
   let me;
   try { me = await (await api('/api/me')).json(); } catch { return; }
