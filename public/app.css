@@ -352,3 +352,33 @@ dialog::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur(2px)
 .mem-del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 2px 4px; border-radius: 6px; }
 .mem-del:hover { color: var(--text); background: var(--line); }
 #memClear { justify-self: start; margin-top: 4px; }
+
+/* ---- batch 1: search, chat menu, follow-ups, mic ---- */
+.sb-search { position: relative; margin: 0 12px 6px; }
+.sb-search svg { position: absolute; left: 10px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.sb-search input { width: 100%; height: 36px; padding: 0 10px 0 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 14px; outline: none; }
+.sb-search input:focus { border-color: var(--accent); }
+.chat-item .t mark { background: rgba(232, 184, 74, .35); color: inherit; border-radius: 3px; }
+.chat-item .snip { display: block; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-item .pin { font-size: 11px; margin-right: 4px; }
+.chat-item .more { opacity: 0; border: 0; background: none; color: var(--muted); padding: 0 6px; border-radius: 6px; font-size: 18px; line-height: 24px; cursor: pointer; }
+.chat-item:hover .more, .chat-item.on .more, .chat-item .more:focus-visible { opacity: 1; }
+.chat-item .more:hover { color: var(--text); background: var(--line); }
+@media (hover: none) { .chat-item .more { opacity: .7; } }
+.ctx-menu { position: fixed; z-index: 90; min-width: 170px; padding: 6px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+.ctx-menu button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.ctx-menu button:hover { background: var(--line); }
+.ctx-menu button.danger { color: var(--danger); }
+.ctx-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+.fu { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
+.fu-chip { height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.fu-chip:hover { border-color: var(--accent); color: var(--accent); }
+.fu-chip.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+.round.mic { background: none; color: var(--muted); }
+.round.mic:hover { color: var(--text); background: var(--line); }
+.round.mic.rec { color: #fff; background: #e5484d; animation: micPulse 1.4s ease-in-out infinite; }
+@keyframes micPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(229,72,77,.45); } 50% { box-shadow: 0 0 0 7px rgba(229,72,77,0); } }
+@media (prefers-reduced-motion: reduce) { .round.mic.rec { animation: none; } }
+.round.mic { margin-left: auto; }
+.round.mic + .send { margin-left: 0; }
+.round.mic[hidden] + .send { margin-left: auto; }

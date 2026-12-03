@@ -176,24 +176,68 @@ function ensureChat() {
   if (!c) { c = { id: uid(), title: 'New chat', created: Date.now(), updated: Date.now(), prevId: null, messages: [] }; S.chats.unshift(c); S.chatId = c.id; }
   return c;
 }
+function chatSnippet(c, q) {
+  for (const m of c.messages) {
+    const t = stripMemory(m.text || ''); const i = t.toLowerCase().indexOf(q);
+    if (i >= 0) { const a = Math.max(0, i - 24); return (a ? '…' : '') + t.slice(a, i + q.length + 40).replace(/\s+/g, ' '); }
+  }
+  return '';
+}
+function chatItem(c, q) {
+  const snip = q && !c.title.toLowerCase().includes(q) ? chatSnippet(c, q) : '';
+  const hl = t => q ? esc(t).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/&/g, '&amp;').replace(/</g, '&lt;'), 'gi'), m => `<mark>${m}</mark>`) : esc(t);
+  return `<div class="chat-item${c.id === S.chatId ? ' on' : ''}" data-id="${c.id}" role="button" tabindex="0"><span class="t">${c.pinned ? '<span class="pin" aria-label="Pinned">📌</span>' : ''}${hl(c.title)}${snip ? `<small class="snip">${hl(snip)}</small>` : ''}</span><button class="more" data-more="${c.id}" aria-label="Chat options" title="Options">⋯</button></div>`;
+}
 function renderChatList() {
   const nav = $('chats');
-  const visible = S.chats.filter(c => c.messages.length);
-  if (!visible.length) { nav.innerHTML = '<div class="empty">Your chats will appear here.</div>'; return; }
+  const q = (S.q || '').trim().toLowerCase();
+  let visible = S.chats.filter(c => c.messages.length);
+  if (q) visible = visible.filter(c => c.title.toLowerCase().includes(q) || c.messages.some(m => stripMemory(m.text || '').toLowerCase().includes(q)));
+  if (!visible.length) { nav.innerHTML = `<div class="empty">${q ? 'No chats match.' : 'Your chats will appear here.'}</div>`; return; }
   const day = 864e5, today = new Date(); today.setHours(0, 0, 0, 0);
-  const groups = [['Today', t => t >= +today], ['Yesterday', t => t >= today - day], ['Previous 7 days', t => t >= today - 7 * day], ['Older', () => true]];
+  const groups = [['Pinned', (t, c) => c.pinned], ['Today', t => t >= +today], ['Yesterday', t => t >= today - day], ['Previous 7 days', t => t >= today - 7 * day], ['Older', () => true]];
   const used = new Set(); let html = '';
   for (const [name, test] of groups) {
-    const items = visible.filter(c => !used.has(c.id) && test(c.updated));
+    const items = visible.filter(c => !used.has(c.id) && test(c.updated, c));
     if (!items.length) continue;
     items.forEach(c => used.add(c.id));
-    html += `<h6>${name}</h6>` + items.map(c => `<div class="chat-item${c.id === S.chatId ? ' on' : ''}" data-id="${c.id}" role="button" tabindex="0"><span class="t">${esc(c.title)}</span><button class="del" data-del="${c.id}" aria-label="Delete chat" title="Delete">✕</button></div>`).join('');
+    html += `<h6>${name}</h6>` + items.map(c => chatItem(c, q)).join('');
   }
   nav.innerHTML = html;
 }
+function chatMenu(btn, id) {
+  closeChatMenu();
+  const c = S.chats.find(x => x.id === id); if (!c) return;
+  const m = document.createElement('div'); m.className = 'ctx-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = `<button data-cm="rename">✏️ Rename</button><button data-cm="pin">${c.pinned ? '📌 Unpin' : '📌 Pin to top'}</button><hr><button data-cm="delete" class="danger">🗑 Delete</button>`;
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect(), mh = m.offsetHeight, mw = m.offsetWidth;
+  m.style.top = Math.min(innerHeight - mh - 8, r.bottom + 4) + 'px';
+  m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + 'px';
+  m.addEventListener('click', e => {
+    const a = e.target.closest('[data-cm]')?.dataset.cm; if (!a) return; closeChatMenu();
+    if (a === 'rename') {
+      const t = prompt('Rename chat', c.title); if (t == null) return;
+      const v = t.replace(/\s+/g, ' ').trim().slice(0, 80); if (!v) return;
+      c.title = v; c.updated = Date.now(); saveChats(); renderChatList(); if (c.id === S.chatId) $('title').textContent = c.title;
+    }
+    if (a === 'pin') { c.pinned = !c.pinned; c.updated = Date.now(); saveChats(); renderChatList(); toast(c.pinned ? 'Pinned' : 'Unpinned', 'ok', 1200); }
+    if (a === 'delete') deleteChat(id);
+  });
+  setTimeout(() => document.addEventListener('click', closeChatMenu, { once: true }), 0);
+}
+function closeChatMenu() { document.querySelectorAll('.ctx-menu').forEach(x => x.remove()); }
+const draftKey = id => `draft:${S.user}:${id || 'new'}`;
+function saveDraft() {
+  if (!S.user) return; const v = input.value;
+  if (v.trim()) prefs.set(draftKey(S.chatId), v); else try { localStorage.removeItem('jeeves:' + draftKey(S.chatId)); } catch {}
+}
+function loadDraft() { input.value = S.user ? prefs.get(draftKey(S.chatId), '') : ''; autosize(); updateSend(); }
+let draftTimer = 0;
 function openChat(id) {
   if (S.controller) stopGen();
-  S.chatId = id; S.inputs.clear();
+  saveDraft();
+  S.chatId = id; S.inputs.clear(); loadDraft();
   renderThread(); renderChatList(); closeDrawer();
   $('input').focus({ preventScroll: true });
 }
@@ -201,7 +245,8 @@ function newChat() {
   if (S.controller) stopGen();
   const c = curChat();
   if (c && !c.messages.length) { S.chats = S.chats.filter(x => x !== c); }
-  S.chatId = null; S.inputs.clear();
+  saveDraft();
+  S.chatId = null; S.inputs.clear(); loadDraft();
   renderThread(); renderChatList(); closeDrawer();
   $('input').focus({ preventScroll: true });
 }
@@ -237,6 +282,16 @@ function userEl(m) {
       <button class="act" data-act="edit" aria-label="Edit message" title="Edit">${ICON.edit}</button>
     </div></div>`;
   return el;
+}
+function followUps(m) {
+  const t = stripMemory(m.text), chips = [];
+  if (m.meta?.finish === 'length' || m.meta?.stopped) chips.push(['Continue', 'Continue exactly where you left off.', 'go']);
+  if (/```(?!photo-edit|memory)/.test(t)) chips.push(['Explain the code', 'Explain this code step by step.'], ['Add comments', 'Add helpful comments to the code.']);
+  else if (/```photo-edit/.test(t)) chips.push(['Stronger', 'Make the effect stronger.'], ['Subtler', 'Make it subtler.'], ['Try another look', 'Try a completely different look.']);
+  else if ((t.match(/^\s*([-*•]|\d+[.)])\s/gm) || []).length >= 3) chips.push(['Make a checklist', 'Turn this into a checklist I can tick off.'], ['Add timings', 'Add rough timings or dates to each step.']);
+  chips.push(t.length > 1200 ? ['Shorter', 'Make that shorter: keep only the key points.'] : ['More detail', 'Go into more detail.']);
+  if (!/```photo-edit/.test(t)) chips.push(['Explain simply', 'Explain that more simply, like I am new to this.']);
+  return `<div class="fu">${chips.slice(0, 4).map(([l, p, k]) => `<button type="button" class="fu-chip${k ? ' go' : ''}" data-act="fu" data-prompt="${esc(p)}">${k ? '▶ ' : ''}${esc(l)}</button>`).join('')}</div>`;
 }
 function botEl(m, isLast) {
   const el = document.createElement('div'); el.className = 'msg bot'; el.dataset.id = m.id;
@@ -293,7 +348,8 @@ function paintBot(el, m, live, isLast) {
   foot.innerHTML = `${m.text ? `<button class="act" data-act="copy" title="Copy">${ICON.copy}<span class="lbl">Copy</span></button>
     <div class="dd"><button class="act" data-act="dl" aria-haspopup="menu" title="Download">${ICON.down}<span class="lbl">Download</span></button></div>` : ''}
     ${isLast ? `<button class="act" data-act="regen" title="Regenerate">${ICON.redo}<span class="lbl">Retry</span></button>` : ''}
-    ${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}`;
+    ${meta.length ? `<span class="meta">${meta.join(' · ')}</span>` : ''}
+    ${isLast && m.text && !m.error ? followUps(m) : ''}`;
 }
 /* Streaming render: blocks that are complete (followed by a blank line, outside a code fence)
    are parsed once and appended with a soft fade; only the block being written is re-rendered. */
@@ -518,7 +574,7 @@ function updateSend() {
   b.disabled = busy || (!input.value.trim() && !S.attachments.some(a => a.ready));
   b.title = busy ? 'Waiting for attachments…' : '';
 }
-input.addEventListener('input', () => { autosize(); updateSend(); });
+input.addEventListener('input', () => { autosize(); updateSend(); clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 300); });
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.isComposing && ((P.enterSend && !e.shiftKey) || e.metaKey || e.ctrlKey)) { e.preventDefault(); $('form').requestSubmit(); }
   if (e.key === 'Escape' && S.controller) stopGen();
@@ -535,7 +591,9 @@ $('form').addEventListener('submit', e => {
   const atts = S.attachments.filter(a => a.ready);
   if (!text && !atts.length) return;
   S.attachments = []; renderTray();
-  input.value = ''; autosize(); updateSend();
+  stopVoice();
+  input.value = ''; autosize(); updateSend(); clearTimeout(draftTimer);
+  try { localStorage.removeItem('jeeves:' + draftKey(S.chatId)); } catch {}
   send(text, atts);
 });
 $('sugg').addEventListener('click', e => {
@@ -721,6 +779,11 @@ $('thread').addEventListener('click', async e => {
   switch (btn.dataset.act) {
     case 'copy': copyText(stripMemory(m.text), btn); break;
     case 'copy-user': copyText(m.text || '', null); break;
+    case 'fu': {
+      if (S.controller) return;
+      if (input.value.trim() || S.attachments.length) { toast('Send or clear what you\'re typing first'); return; }
+      send(btn.dataset.prompt, []); break;
+    }
     case 'dl': toggleDl(btn, m); break;
     case 'retry': case 'regen': regenerate(c, idx); break;
     case 'edit': editUser(c, idx); break;
@@ -842,9 +905,12 @@ addEventListener('resize', syncMenuBtn);
 $('newChat').addEventListener('click', newChat);
 $('newChat2').addEventListener('click', newChat);
 $('chats').addEventListener('click', e => {
+  const more = e.target.closest('[data-more]'); if (more) { e.stopPropagation(); chatMenu(more, more.dataset.more); return; }
   const del = e.target.closest('[data-del]'); if (del) { e.stopPropagation(); deleteChat(del.dataset.del); return; }
   const it = e.target.closest('.chat-item'); if (it) openChat(it.dataset.id);
 });
+$('chatSearch').addEventListener('input', e => { S.q = e.target.value; renderChatList(); });
+$('chatSearch').addEventListener('keydown', e => { if (e.key === 'Escape') { e.target.value = ''; S.q = ''; renderChatList(); e.target.blur(); } if (e.key === 'Enter') { const first = $('chats').querySelector('.chat-item'); if (first) openChat(first.dataset.id); } });
 $('chats').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('chat-item')) openChat(e.target.dataset.id); });
 $('meBtn').addEventListener('click', e => { e.stopPropagation(); $('meMenu').hidden = !$('meMenu').hidden; });
 $('logout').addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/login.html'; });
@@ -930,7 +996,7 @@ addEventListener('keydown', e => {
   $('analyticsLink').hidden = !S.isAdmin;
   const h = new Date().getHours();
   $('hello').textContent = `${h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}, ${firstName(me.user)}`;
-  loadChats(); S.chatId = null; renderChatList(); renderThread(); pullChats();
+  loadChats(); S.chatId = null; renderChatList(); renderThread(); loadDraft(); pullChats();
   loadModels(); loadMemory();
   if (!isTouch) input.focus();
 })();
@@ -1221,3 +1287,25 @@ async function syncDelete(id, all = false) {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pullChats(); loadMemory(); } });
 addEventListener('online', () => pullChats());
 setInterval(() => { if (document.visibilityState === 'visible') pullChats(); }, 90000);
+
+
+/* ================= voice typing ================= */
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, recBase = '';
+function stopVoice() { if (rec) { try { rec.stop(); } catch {} } }
+(function setupVoice() {
+  const btn = $('micBtn'); if (!btn) return;
+  if (!SpeechRec) { btn.hidden = true; return; }
+  btn.addEventListener('click', () => {
+    if (rec) { stopVoice(); return; }
+    rec = new SpeechRec(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = true;
+    recBase = input.value.trim() ? input.value.replace(/\s*$/, ' ') : '';
+    rec.onresult = e => {
+      let txt = ''; for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+      input.value = recBase + txt.replace(/^\s+/, ''); autosize(); updateSend();
+    };
+    rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Allow microphone access to use voice typing', 'err', 4000); else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Voice typing stopped: ' + e.error, 'err'); };
+    rec.onend = () => { rec = null; btn.classList.remove('rec'); btn.setAttribute('aria-pressed', 'false'); saveDraft(); };
+    try { rec.start(); btn.classList.add('rec'); btn.setAttribute('aria-pressed', 'true'); } catch { rec = null; }
+  });
+})();
