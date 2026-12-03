@@ -1,5 +1,5 @@
 // Admin-only usage report: per-user totals, daily activity and recent sessions.
-import { json, requireAdmin, env } from './_lib.js';
+import { json, requireAdmin, env, allUserEntries } from './_lib.js';
 import { loadSessions, analyticsEnabled, IDLE_MS } from './_analytics.js';
 
 const DAY = 86400000;
@@ -25,7 +25,7 @@ export default {
     const dayKey = t => fmt.format(new Date(t));
 
     // Known users = configured logins, so people who never logged in still show up.
-    const known = (process.env.USERS || '').split(',').map(e => e.split(':')[0].trim()).filter(Boolean);
+    const known = allUserEntries().map(e => e.split(':')[0].trim()).filter(Boolean);
     const users = new Map(known.map(u => [u.toLowerCase(), {
       user: u, logins: 0, sessions: 0, queries: 0, webSearches: 0, photos: 0, videoFrames: 0, documents: 0,
       errors: 0, activeMinutes: 0, lastSeen: null, firstSeen: null,

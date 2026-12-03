@@ -42,7 +42,7 @@ Friend ──login──► Vercel (this repo) ──Bearer LMS_TOKEN──► h
 | `ADMINS` | `aadi-iyer` | Comma-separated usernames who can open `/admin.html` |
 | `BLOB_READ_WRITE_TOKEN` | (set by Vercel) | Added automatically when a **private Blob store** is connected; enables analytics |
 
-**Add / remove a friend:** edit `USERS` and redeploy. Removing someone revokes access immediately.
+**Add / remove a friend:** edit `USERS` (or add another list as `USERS_2`, `USERS_3`, …) and redeploy. Removing someone revokes access immediately.
 
 ## Analytics
 

@@ -41,9 +41,15 @@ export function configError() {
 }
 
 // ---------- Users: USERS="alice:<salt>:<hash>,bob:<salt>:<hash>" (see scripts/hash-password.mjs) ----------
+// Extra lists in USERS_<anything> (e.g. USERS_2) are merged in, so a friend can be added
+// without rewriting USERS (whose value Vercel won't show again once saved as sensitive).
+export function allUserEntries() {
+  return Object.keys(process.env).filter(k => /^USERS(_[A-Z0-9_]+)?$/.test(k)).sort()
+    .flatMap(k => (process.env[k] || '').split(',')).map(e => e.trim()).filter(Boolean);
+}
 function loadUsers() {
   const map = new Map();
-  for (const entry of (process.env.USERS || '').split(',')) {
+  for (const entry of allUserEntries()) {
     const [name, salt, hash] = entry.trim().split(':');
     if (name && salt && hash) map.set(name.toLowerCase(), { name, salt, hash });
   }
