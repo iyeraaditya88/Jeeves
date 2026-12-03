@@ -31,7 +31,7 @@ const prefs = {
 const P = {
   model: prefs.get('model', ''), system: prefs.get('system', ''), think: prefs.get('think', false) === true,
   temp: prefs.get('temp', 0.7), folder: prefs.get('folder', ''), textSize: prefs.get('textSize', 'm'), maxTokens: prefs.get('maxTokens', 4096), frames: prefs.get('frames', 8),
-  showThink: prefs.get('showThink', true), notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
+  showThink: prefs.get('showThink', true), voiceSpeak: prefs.get('voiceSpeak', true) !== false, notify: prefs.get('notify', false) === true, memory: prefs.get('memory', true) !== false, enterSend: prefs.get('enterSend', !isTouch), web: prefs.get('web', false),
   theme: prefs.get('theme', 'system'), collapsed: prefs.get('collapsed', false),
 };
 const saveP = k => prefs.set(k, P[k]);
@@ -526,7 +526,7 @@ $('form').addEventListener('submit', e => {
   const atts = S.attachments.filter(a => a.ready);
   if (!text && !atts.length) return;
   S.attachments = []; renderTray();
-  stopVoice();
+  if (!V.on) stopVoice();
   input.value = ''; autosize(); updateSend(); clearTimeout(draftTimer);
   try { localStorage.removeItem('jeeves:' + draftKey(S.chatId)); } catch {}
   send(text, atts);
@@ -697,6 +697,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
   paintBot(el, bm, false, true);
   finish(c);
   notifyDone(c, bm);
+  voiceAfterReply(bm);
 }
 function finish(c) {
   S.controller = null; updateSend(); c.updated = Date.now(); saveChats(); renderChatList();
@@ -898,7 +899,7 @@ function segInit(id, key, cast = String) {
 }
 function openSettings() {
   $('meMenu').hidden = true; closeDrawer();
-  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
+  $('system').value = P.system; $('showThink').checked = P.showThink; $('enterSend').checked = P.enterSend; $('voiceSpeak').checked = P.voiceSpeak; $('notifyOn').checked = P.notify && 'Notification' in window && Notification.permission === 'granted'; renderPromptList(); $('memoryOn').checked = P.memory; renderMemoryList(); loadMemory();
   $('maxTokens').max = S.maxOut; $('maxTokens').value = Math.min(P.maxTokens, S.maxOut); $('maxTokVal').textContent = `${(+$('maxTokens').value).toLocaleString()} tokens`;
   dlg.showModal();
 }
@@ -906,6 +907,7 @@ $('openSettings').addEventListener('click', openSettings);
 dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
 $('system').addEventListener('change', () => { P.system = $('system').value; saveP('system'); if (curChat()?.messages.length) toast('Saved: applies from your next new chat', '', 2600); });
 $('showThink').addEventListener('change', () => { P.showThink = $('showThink').checked; saveP('showThink'); renderThread(); });
+$('voiceSpeak').addEventListener('change', e => { P.voiceSpeak = e.target.checked; saveP('voiceSpeak'); });
 $('memoryOn').addEventListener('change', () => { P.memory = $('memoryOn').checked; saveP('memory'); renderMemoryList(); if (P.memory) loadMemory(); });
 $('enterSend').addEventListener('change', () => { P.enterSend = $('enterSend').checked; saveP('enterSend'); input.setAttribute('enterkeyhint', P.enterSend ? 'send' : 'enter'); });
 $('maxTokens').addEventListener('input', () => { P.maxTokens = +$('maxTokens').value; saveP('maxTokens'); $('maxTokVal').textContent = `${P.maxTokens.toLocaleString()} tokens`; });
@@ -1250,27 +1252,86 @@ addEventListener('online', () => pullChats());
 setInterval(() => { if (document.visibilityState === 'visible') pullChats(); }, 90000);
 
 
-/* ================= voice typing ================= */
+/* ================= voice mode =================
+   Tap 🎤 once: listen → when you pause, send → Alfred replies (read aloud) → listen again.
+   Tap 🎤 again (or stay silent) to end. iPhone Safari ends recognition after each phrase,
+   so every turn uses a fresh recognizer, and a watchdog recovers if Safari never reports the end. */
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, recBase = '';
-function stopVoice() { if (rec) { try { rec.stop(); } catch {} } }
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const V = { on: false, rec: null, listening: false, base: '', heard: '', silence: 0, watchdog: 0, misses: 0 };
+function micState(state) {   // 'off' | 'listen' | 'wait'
+  const b = $('micBtn'); if (!b) return;
+  b.classList.toggle('rec', state === 'listen'); b.classList.toggle('vwait', state === 'wait');
+  b.setAttribute('aria-pressed', String(state !== 'off'));
+  b.title = state === 'off' ? 'Talk to Alfred' : 'Stop voice mode';
+}
+function stopVoice() { endVoice(); }
+function endVoice(msg) {
+  V.on = false; clearTimeout(V.silence); clearTimeout(V.watchdog);
+  const r = V.rec; V.rec = null; V.listening = false;
+  if (r) { r.onend = r.onresult = r.onerror = null; try { r.abort(); } catch {} }
+  try { speechSynthesis.cancel(); } catch {}
+  micState('off'); if (msg) toast(msg, '', 2200);
+}
+function listen() {
+  if (!V.on) return;
+  if (V.rec) { const old = V.rec; V.rec = null; old.onend = old.onresult = old.onerror = null; try { old.abort(); } catch {} }
+  const r = new SpeechRec(); V.rec = r; V.heard = '';
+  r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = !isIOS; r.maxAlternatives = 1;
+  V.base = input.value.trim() ? input.value.replace(/\s*$/, ' ') : '';
+  const finishUtterance = () => { clearTimeout(V.silence); try { r.stop(); } catch {} };
+  r.onstart = () => { V.listening = true; micState('listen'); };
+  r.onresult = e => {
+    let txt = ''; for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+    V.heard = txt.trim(); input.value = V.base + txt.replace(/^\s+/, ''); autosize(); updateSend();
+    clearTimeout(V.silence); V.silence = setTimeout(finishUtterance, 1500);   // a pause of 1.5 s = you're done
+    clearTimeout(V.watchdog); V.watchdog = setTimeout(() => r.onend?.(), 9000);
+  };
+  r.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      endVoice(); toast(standalone() && isIOS ? 'Tap 🎤 to talk again (iPhone needs a tap each time in the home-screen app).' : 'Allow microphone access to talk to Alfred.', 'err', 4500);
+    }
+  };
+  r.onend = () => {
+    if (V.rec !== r) return;   // already replaced
+    clearTimeout(V.silence); clearTimeout(V.watchdog); V.rec = null; V.listening = false;
+    if (!V.on) return;
+    if (V.heard && input.value.trim()) { V.misses = 0; micState('wait'); $('form').requestSubmit(); return; }
+    if (++V.misses >= 2) { endVoice('Voice mode off'); return; }   // nothing heard twice: stop quietly
+    listen();
+  };
+  clearTimeout(V.watchdog); V.watchdog = setTimeout(() => { if (V.rec === r && !V.heard) r.onend?.(); }, 8000);
+  try { r.start(); } catch { setTimeout(() => V.on && V.rec === r && listen(), 300); }
+}
+function speakText(text, done) {
+  const synth = window.speechSynthesis; if (!synth || !text) { done?.(); return; }
+  synth.cancel();
+  const parts = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g)?.reduce((a, p) => { if (a.length && (a[a.length - 1] + p).length < 220) a[a.length - 1] += p; else a.push(p); return a; }, []).filter(p => p.trim()) || [text];
+  let left = parts.length;
+  parts.forEach(p => {
+    const u = new SpeechSynthesisUtterance(p.trim()); u.lang = navigator.language || 'en-US'; u.rate = 1.03;
+    u.onend = u.onerror = () => { if (--left === 0) done?.(); };
+    synth.speak(u);
+  });
+}
+// called when a reply finishes
+function voiceAfterReply(bm) {
+  if (!V.on) return;
+  const resume = () => { if (V.on) setTimeout(listen, 250); };
+  if (P.voiceSpeak && !bm.error && bm.text) { micState('wait'); speakText(plainText(bm.text), resume); }
+  else resume();
+}
 (function setupVoice() {
   const btn = $('micBtn'); if (!btn) return;
   if (!SpeechRec) { btn.hidden = true; return; }
   btn.addEventListener('click', () => {
-    if (rec) { stopVoice(); return; }
-    rec = new SpeechRec(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = true;
-    recBase = input.value.trim() ? input.value.replace(/\s*$/, ' ') : '';
-    rec.onresult = e => {
-      let txt = ''; for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
-      input.value = recBase + txt.replace(/^\s+/, ''); autosize(); updateSend();
-    };
-    rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Allow microphone access to use voice typing', 'err', 4000); else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Voice typing stopped: ' + e.error, 'err'); };
-    rec.onend = () => { rec = null; btn.classList.remove('rec'); btn.setAttribute('aria-pressed', 'false'); saveDraft(); };
-    try { rec.start(); btn.classList.add('rec'); btn.setAttribute('aria-pressed', 'true'); } catch { rec = null; }
+    if (V.on) { const typed = input.value.trim(); endVoice(); if (typed) saveDraft(); return; }
+    if (S.controller) { toast('Wait for Alfred to finish first'); return; }
+    V.on = true; V.misses = 0;
+    try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch {}   // unlocks speech on iPhone during the tap
+    listen();
   });
 })();
-
 
 /* ================= "PC is asleep" mode =================
    When the home PC is off, messages are kept in the chat and sent by themselves once it answers again. */
