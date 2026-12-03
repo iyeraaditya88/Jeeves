@@ -779,6 +779,23 @@ addEventListener('keydown', e => {
   if (e.key === '/' && document.activeElement === document.body) { e.preventDefault(); input.focus(); }
 });
 
+/* ---------------- mobile keyboard: keep the composer above it ---------------- */
+(function fitToVisualViewport() {
+  const vv = window.visualViewport; if (!vv) return;
+  let last = 0;
+  const fit = () => {
+    const h = Math.round(vv.height);
+    if (h === last) return; last = h;
+    app.style.height = h + 'px';          // shrink the app to the space the keyboard leaves
+    window.scrollTo(0, 0);                 // undo iOS's page shift so the header stays put
+    if (S.stick) requestAnimationFrame(() => scrollBottom(true));
+  };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', () => { if (window.scrollY) window.scrollTo(0, 0); });
+  input.addEventListener('focus', () => setTimeout(fit, 250));
+  fit();
+})();
+
 /* ---------------- boot ---------------- */
 (async function boot() {
   applyTheme(); syncMenuBtn();

@@ -30,7 +30,7 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--text); font: 15.5px/1.6 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
+body { background: var(--bg); color: var(--text); font: 15.5px/1.6 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; position: fixed; inset: 0; overscroll-behavior: none; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--accent); }
@@ -186,7 +186,7 @@ a { color: var(--accent); }
 .sugg span { display: block; font-size: 13px; color: var(--muted); }
 
 /* composer */
-.composer-wrap { padding: 0 16px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); position: relative; }
+.composer-wrap { flex: none; padding: 0 16px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); position: relative; }
 .composer {
   max-width: var(--maxw); margin: 0 auto; background: var(--panel); border: 1px solid var(--line2); border-radius: 22px;
   box-shadow: var(--shadow); padding: 8px; transition: border-color .15s, box-shadow .15s;
