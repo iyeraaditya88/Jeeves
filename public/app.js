@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const APP_VERSION = '2026.12.03-9';
+const APP_VERSION = '2026.12.03-10';
 const VOICE_ENABLED = false;   // voice mode + read-aloud are hidden for now
 if (!VOICE_ENABLED) document.documentElement.classList.add('no-voice');
 const MAX_BODY = 4.3 * 1024 * 1024;          // Vercel caps a request at 4.5 MB
@@ -689,7 +689,7 @@ async function runTurn(c, um, payload, web, isRetryFresh = false) {
           case 'model_load.start': setStatus('busy', 'Loading model…'); break;
           case 'model_load.progress': setStatus('busy', `Loading ${Math.round((ev.progress || 0) * 100)}%`); break;
           case 'reasoning.start': thinkStart = performance.now(); setStatus('busy', 'Thinking…'); break;
-          case 'reasoning.delta': if (!firstAt) firstAt = performance.now(); if (!thinkStart) thinkStart = performance.now(); bm.think += ev.content || ''; repaint(); break;
+          case 'reasoning.delta': if (!firstAt) firstAt = performance.now(); if (!thinkStart) thinkStart = performance.now(); bm.think += ev.content || ''; Haptic.tick(); repaint(); break;
           case 'reasoning.end': bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); repaint(); break;
           case 'tool_call.start': if (bm.think && !bm.thinkDone) { bm.thinkDone = true; bm.thinkSecs = Math.max(1, Math.round((performance.now() - thinkStart) / 1000)); }
             cur = { query: '', sources: [], status: 'running' }; bm.tools.push(cur); setStatus('busy', 'Searching…'); repaint(); break;
